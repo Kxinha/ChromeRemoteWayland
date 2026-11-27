@@ -1,0 +1,58 @@
+# Credits & Attribution
+
+## Upstream Foundation
+
+**ChromeRemoteWayland** builds upon the MIT-licensed project
+**[Nyvrane/crd-wayland-monitor](https://github.com/Nyvrane/crd-wayland-monitor)** (v0.1.1).
+
+Original components derived from `Nyvrane/crd-wayland-monitor`:
+
+- The core `LD_PRELOAD` D-Bus portal interception design in `portal-monitor.c`
+  (rewriting `ScreenCast.SelectSources` from virtual to physical monitor and
+  requesting/persisting/rotating the `RemoteDesktop` `restore_token`).
+- The Wayland session launcher concept (`launch.py`) running Google's unmodified
+  `chrome-remote-desktop-host` inside the active KDE Plasma Wayland session.
+- The per-user systemd unit and KDE Portal desktop identity approach
+  (`app-local.crd.WaylandMonitor.service` and `local.crd.WaylandMonitor.desktop`).
+- The atomic installation and rollback architecture in `install.py`.
+
+## Additions & Fixes in ChromeRemoteWayland
+
+Built on top of that foundation to solve real-world reliability issues discovered
+during daily use on Arch Linux + KDE Plasma 6 Wayland with CRD 159+:
+
+1. **Multi-Monitor PipeWire Deadlock Fix (`portal-monitor.c`)**
+   - Upstream Chromium's `PortalCaptureStreamManager` calls `OpenPipeWireRemote`
+     once and passes the same PipeWire socket FD into every stream when a user has
+     multiple displays, deadlocking the `ChromotingNetwork` thread (stopping
+     heartbeats and EIS initialization so the host goes offline).
+   - `portal-monitor.c` now sets `multiple=false` on fresh portal requests and
+     trims multi-stream `RemoteDesktop.Start` responses down to the primary
+     physical monitor stream.
+2. **Physical Monitor Resize Guard (`portal-monitor.c`)**
+   - When a remote client connects with "Resize to fit" enabled (e.g. a `1920x945`
+     browser window), Chromium's `PortalDesktopResizer` renegotiates PipeWire to
+     an exact resolution that physical monitors cannot provide, causing KWin to
+     terminate the stream with `no more input formats` and leaving all subsequent
+     connections stuck on a grey screen.
+   - `portal-monitor.c` now intercepts `dlopen("libpipewire-0.3.so.0")` and wraps
+     `pw_stream_connect` / `pw_stream_update_params` to relax fixed
+     `SPA_FORMAT_VIDEO_size` rectangles back to open ranges (`1x1 .. MAX`).
+3. **Self-Healing Watchdog (`watchdog.py`, `crd-wayland-watchdog.timer`)**
+   - Periodic 60-second oneshot health check that detects crashed services, hung
+     portal initialization, PipeWire/Portal/EIS runtime errors, vanished/errored
+     PipeWire video nodes, and stale heartbeats, automatically recovering the host
+     while respecting manual user pauses and cooldown/storm limits.
+4. **Hardened Boot & Crash Resilience (`app-local.crd.WaylandMonitor.service`, `launch.py`)**
+   - Adds `StartLimitIntervalSec=0`, `Restart=always`, explicit KWin/PipeWire/Portal
+     ordering, and PipeWire socket readiness polling on login.
+5. **Native System Tray & Guided Google Account Wizard (`tray.py`, `host_manager.py`)**
+   - Live status tray icon (GTK3 + AyatanaAppIndicator3) with Start/Stop/Restart,
+     Autostart & Watchdog toggles, Monitor Permission Reset, Guided Google Account
+     Registration / Account Switching Wizard, Machine Unregistration, and Live Log
+     Viewer.
+
+## Third-Party Software
+
+Google Chrome Remote Desktop is owned and licensed separately by Google and is
+not redistributed in this repository.

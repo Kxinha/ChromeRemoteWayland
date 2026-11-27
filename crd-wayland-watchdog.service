@@ -1,0 +1,10 @@
+[Unit]
+Description=Self-healing watchdog check for Chrome Remote Desktop (Wayland)
+After=app-local.crd.WaylandMonitor.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/lib/crd-wayland-monitor/watchdog.py
+Environment=XDG_RUNTIME_DIR=%t
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=%t/bus
+UMask=0077

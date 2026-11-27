@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=ChromeRemoteWayland Tray
+Comment=Manage Chrome Remote Desktop on KDE Plasma Wayland
+Icon=preferences-desktop-remote-desktop
+Exec=/usr/bin/python3 -c "import pathlib,runpy;runpy.run_path(str(pathlib.Path.home()/'.local/lib/crd-wayland-monitor/tray.py'),run_name='__main__')"
+Terminal=false
+Categories=Network;RemoteAccess;System;

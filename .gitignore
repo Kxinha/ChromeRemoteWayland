@@ -1,0 +1,13 @@
+*.so
+*.o
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+*.tar.gz
+settings.json
+host#*.json
+portal-token
+watchdog-state.json
+previous-system-service.json
+paused-by-user

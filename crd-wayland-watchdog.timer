@@ -1,0 +1,12 @@
+[Unit]
+Description=Periodic self-healing watchdog for Chrome Remote Desktop (Wayland)
+PartOf=graphical-session.target
+
+[Timer]
+OnBootSec=60s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Unit=crd-wayland-watchdog.service
+
+[Install]
+WantedBy=plasma-workspace.target

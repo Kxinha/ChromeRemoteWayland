@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install ChromeRemoteWayland
+Comment=Install Chrome Remote Desktop Wayland monitor, self-healing watchdog, and tray icon
+Icon=preferences-desktop-remote-desktop
+Exec=python3 -c "import pathlib,sys,runpy,urllib.parse;p=pathlib.Path(urllib.parse.unquote(urllib.parse.urlparse(sys.argv[1]).path)).resolve().parent/'install.py';sys.argv=[str(p),'--allow-unregistered'];runpy.run_path(str(p),run_name='__main__')" %k
+Terminal=true
+Categories=Network;

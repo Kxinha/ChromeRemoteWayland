@@ -1,0 +1,14 @@
+[Unit]
+Description=ChromeRemoteWayland System Tray Controller
+After=graphical-session.target plasma-plasmashell.service
+PartOf=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/.local/lib/crd-wayland-monitor/tray.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=plasma-workspace.target
