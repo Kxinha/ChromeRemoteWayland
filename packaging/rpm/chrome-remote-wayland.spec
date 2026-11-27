@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           chrome-remote-wayland
-Version:        2.1.0
+Version:        2.1.1
 Release:        1%{?dist}
 Summary:        Chrome Remote Desktop on existing KDE Plasma & GNOME Wayland desktops
 License:        MIT

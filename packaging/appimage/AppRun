@@ -31,7 +31,7 @@ EOF
         shift
         exec /usr/bin/python3 "${LIB}/install.py" --uninstall "$@"
         ;;
-    window|tray|setup|status|audio|start|stop|restart|enable|disable|check-update|update|logs)
+    window|tray|setup|status|audio|start|stop|stop-all|restart|enable|disable|check-update|update|logs)
         exec /usr/bin/python3 "${LIB}/cli.py" "$@"
         ;;
 esac

@@ -27,7 +27,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define APP_VERSION "2.1.0"
+#define APP_VERSION "2.1.1"
 #define HOST_UNIT "app-local.crd.WaylandMonitor.service"
 #define WATCHDOG_UNIT "crd-wayland-watchdog.service"
 #define WATCHDOG_TIMER "crd-wayland-watchdog.timer"
@@ -70,6 +70,7 @@ enum {
     ID_ABOUT = 27,
     ID_SEP4 = 28,
     ID_QUIT = 29,
+    ID_STOP_ALL_QUIT = 30,
 };
 
 typedef struct {
@@ -1113,7 +1114,8 @@ static GVariant *build_menu_layout(AppState *st, gint32 parent_id) {
     add_child(&kids, menu_leaf(ID_VIEW_LOGS, menu_props_label("View Logs...", true, true)));
     add_child(&kids, menu_leaf(ID_ABOUT, menu_props_label("About ChromeRemoteWayland...", true, true)));
     add_child(&kids, menu_leaf(ID_SEP4, menu_props_sep()));
-    add_child(&kids, menu_leaf(ID_QUIT, menu_props_label("Quit Tray Icon", true, true)));
+    add_child(&kids, menu_leaf(ID_QUIT, menu_props_label("Quit Tray Icon (Keep Running in Background)", true, true)));
+    add_child(&kids, menu_leaf(ID_STOP_ALL_QUIT, menu_props_label("Stop All Services & Quit", true, true)));
 
     return g_variant_new("(i@a{sv}@av)", (gint32)0,
                          g_variant_builder_end(&root_props), g_variant_builder_end(&kids));
@@ -1198,6 +1200,18 @@ static void handle_menu_click(AppState *st, gint32 id) {
             break;
         case ID_QUIT:
             if (st->loop) g_main_loop_quit(st->loop);
+            break;
+        case ID_STOP_ALL_QUIT:
+            if (st->clients->len > 0) {
+                spawn_tray_ui(st, "--confirm-stop-all");
+            } else {
+                systemd_unit_action(st, "StopUnit", HOST_UNIT);
+                systemd_unit_action(st, "StopUnit", WATCHDOG_TIMER);
+                systemd_unit_action(st, "StopUnit", WATCHDOG_UNIT);
+                if (st->auto_route_audio) spawn_cli(st, "audio", "disconnect");
+                g_dbus_connection_flush_sync(st->bus, NULL, NULL);
+                if (st->loop) g_main_loop_quit(st->loop);
+            }
             break;
         default:
             break;

@@ -685,10 +685,14 @@ class ControlWindow(Gtk.Window):
         foot_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         web_btn = Gtk.Button(label='Open Chrome Remote Desktop Web')
         web_btn.connect('clicked', lambda *_: open_url(hm.ACCESS_URL))
+        stop_all_btn = Gtk.Button(label='Stop All & Quit')
+        stop_all_btn.get_style_context().add_class('destructive-action')
+        stop_all_btn.connect('clicked', lambda *_: self.controller._on_stop_all_and_quit())
         about_btn = Gtk.Button(label='About')
         about_btn.connect('clicked', lambda *_: self.controller._on_about())
         foot_row.pack_start(web_btn, True, True, 0)
         foot_row.pack_end(about_btn, False, False, 0)
+        foot_row.pack_end(stop_all_btn, False, False, 0)
         root_box.pack_end(foot_row, False, False, 0)
 
     def _add_switch_row(self, grid, row, label_text, callback):
@@ -946,9 +950,12 @@ class TrayApp:
         self.menu.append(about_item)
         self.menu.append(Gtk.SeparatorMenuItem())
 
-        quit_item = Gtk.MenuItem(label='Quit Tray Icon')
+        quit_item = Gtk.MenuItem(label='Quit Tray Icon (Keep Running in Background)')
         quit_item.connect('activate', lambda *_: Gtk.main_quit())
+        stop_all_item = Gtk.MenuItem(label='Stop All Services & Quit')
+        stop_all_item.connect('activate', self._on_stop_all_and_quit)
         self.menu.append(quit_item)
+        self.menu.append(stop_all_item)
 
         self.menu.show_all()
         self.update_banner_item.hide()
@@ -1205,6 +1212,19 @@ class TrayApp:
             return
         self._run_bg(hm.restart_host, 'Could not restart remote access')
 
+    def _on_stop_all_and_quit(self, *_):
+        if not self._confirm_if_client_connected('Stop All Services & Quit'):
+            return
+
+        def worker():
+            try:
+                hm.stop_all_services()
+                GLib.idle_add(Gtk.main_quit)
+            except Exception as exc:  # noqa: BLE001
+                GLib.idle_add(show_message, None, 'Could not stop all services', str(exc), Gtk.MessageType.ERROR)
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def _on_run_watchdog_now(self, *_):
         self._run_bg(hm.run_watchdog_now, 'Watchdog check failed')
 
@@ -1418,7 +1438,7 @@ def run_oneshot_dialog(mode):
         dlg.connect('destroy', lambda *_: Gtk.main_quit())
         Gtk.main()
         return 0
-    if mode in ('about', 'remove-reg', 'reset-portal', 'confirm-stop', 'confirm-restart'):
+    if mode in ('about', 'remove-reg', 'reset-portal', 'confirm-stop', 'confirm-restart', 'confirm-stop-all'):
         app = TrayApp(open_window_on_start=False, enable_indicator=False)
         app._snapshot = hm.get_status_snapshot()
         if mode == 'about':
@@ -1513,6 +1533,13 @@ def run_oneshot_dialog(mode):
                 except Exception as exc:  # noqa: BLE001
                     show_message(None, 'Could not restart remote access', str(exc), Gtk.MessageType.ERROR)
             return 0
+        if mode == 'confirm-stop-all':
+            if app._confirm_if_client_connected('Stop All Services & Quit'):
+                try:
+                    hm.stop_all_services()
+                except Exception as exc:  # noqa: BLE001
+                    show_message(None, 'Could not stop all services', str(exc), Gtk.MessageType.ERROR)
+            return 0
     return 0
 
 
@@ -1528,6 +1555,7 @@ def main():
     parser.add_argument('--reset-portal', action='store_true', help='Open the Reset Monitor Permission dialog.')
     parser.add_argument('--confirm-stop', action='store_true', help='Confirm stopping host while a client is connected.')
     parser.add_argument('--confirm-restart', action='store_true', help='Confirm restarting host while a client is connected.')
+    parser.add_argument('--confirm-stop-all', action='store_true', help='Confirm stopping all services and quitting while a client is connected.')
     args = parser.parse_args()
 
     # On-demand one-shot UI modes (used by ultra-light C crd-tray and desktop launcher):
@@ -1542,6 +1570,7 @@ def main():
         (args.reset_portal, 'reset-portal'),
         (args.confirm_stop, 'confirm-stop'),
         (args.confirm_restart, 'confirm-restart'),
+        (args.confirm_stop_all, 'confirm-stop-all'),
     ]
     if not args.tray:
         for flag, mode in oneshot_map:

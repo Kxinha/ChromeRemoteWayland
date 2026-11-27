@@ -2,6 +2,22 @@
 
 All notable changes to **ChromeRemoteWayland** are documented here.
 
+## [2.1.1] - 2026-11-27
+
+### Added
+- **Explicit Shutdown Controls (`tray-daemon.c`, `tray.py`, `host_manager.py`, `cli.py`)**:
+  - Replaced the ambiguous `Quit Tray Icon` action with two clear options at the bottom
+    of the tray menu:
+    - **Quit Tray Icon (Keep Running in Background)** — closes only the tray icon while
+      keeping remote access running.
+    - **Stop All Services & Quit** — stops the remote host (`WaylandMonitor`), stops the
+      watchdog timer/service, restores local audio output if routed, and exits the tray
+      daemon so **zero** background processes remain (guarded with a confirmation prompt
+      whenever a remote client is actively connected).
+  - Added **Stop All & Quit** button to the GTK3 Control Center window and
+    `chrome-remote-wayland stop-all` to the CLI.
+  - Starting or restarting the host automatically resumes the watchdog timer if enabled.
+
 ## [2.1.0] - 2026-11-27
 
 ### Added

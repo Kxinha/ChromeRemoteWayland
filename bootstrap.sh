@@ -5,7 +5,7 @@
 #
 # Environment variables (optional):
 #   CRD_SOURCE=github|gitlab   Download source (default: github)
-#   CRD_VERSION=v2.1.0         Pin a specific release tag (default: latest release)
+#   CRD_VERSION=v2.1.1         Pin a specific release tag (default: latest release)
 #   CRD_DRY_RUN=1              Download, verify checksum, extract, and exit without installing
 set -eu
 
@@ -48,7 +48,7 @@ fi
 
 case "$VERSION" in
     v[0-9]*) ;;
-    *) die "Could not resolve a valid release tag (got: '$VERSION'). Try setting CRD_VERSION=v2.1.0." ;;
+    *) die "Could not resolve a valid release tag (got: '$VERSION'). Try setting CRD_VERSION=v2.1.1." ;;
 esac
 
 VER_NUM="${VERSION#v}"

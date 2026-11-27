@@ -148,6 +148,7 @@ def main(argv=None):
 
     sub.add_parser('start', help='Start remote access host.')
     sub.add_parser('stop', help='Stop remote access host (pauses watchdog).')
+    sub.add_parser('stop-all', help='Stop remote host, watchdog, and tray icon (0 background processes).')
     sub.add_parser('restart', help='Restart remote access host.')
     sub.add_parser('enable', help='Enable autostart for host, watchdog, and tray.')
     sub.add_parser('disable', help='Disable autostart for host, watchdog, and tray.')
@@ -193,6 +194,10 @@ def main(argv=None):
     if cmd == 'stop':
         hm.stop_host()
         print('Stopped remote access.')
+        return 0
+    if cmd == 'stop-all':
+        hm.stop_all_services()
+        print('Stopped remote host, watchdog, and tray icon.')
         return 0
     if cmd == 'restart':
         hm.restart_host()

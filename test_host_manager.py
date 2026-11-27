@@ -280,6 +280,32 @@ class HostManagerTests(unittest.TestCase):
                 self.assertIn(('set-default-sink', 'alsa_output.headset'), calls)
                 self.assertIn(('move-sink-input', '42', 'alsa_output.headset'), calls)
 
+    def test_stop_all_services_stops_host_watchdog_tray_and_restores_audio(self):
+        with tempfile.TemporaryDirectory(prefix='crd-stopall-test-') as tmp:
+            state_dir = Path(tmp) / 'state'
+            paused_file = state_dir / 'paused-by-user'
+            ctl_calls = []
+
+            class FakeProc:
+                returncode = 0
+                stdout = ''
+                stderr = ''
+
+            def fake_ctl(*args, timeout=20):
+                ctl_calls.append(args)
+                return FakeProc()
+
+            with patch.object(hm, 'STATE', state_dir), \
+                 patch.object(hm, 'PAUSED_FILE', paused_file), \
+                 patch.object(hm, 'restore_audio_from_remote') as restore_mock, \
+                 patch.object(hm, '_userctl', side_effect=fake_ctl):
+                hm.stop_all_services()
+                self.assertTrue(paused_file.exists())
+                restore_mock.assert_called_once()
+                self.assertIn(('stop', hm.HOST_UNIT), ctl_calls)
+                self.assertIn(('stop', hm.WATCHDOG_TIMER, hm.WATCHDOG_UNIT), ctl_calls)
+                self.assertIn(('stop', hm.TRAY_UNIT), ctl_calls)
+
 
 if __name__ == '__main__':
     unittest.main()

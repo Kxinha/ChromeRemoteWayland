@@ -40,7 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/boo
 curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | sh -s -- --no-tray
 
 # Pin a specific release version
-curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | CRD_VERSION=v2.1.0 sh
+curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | CRD_VERSION=v2.1.1 sh
 
 # Uninstall user services (and optionally restore the legacy X11 service)
 curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | sh -s -- --uninstall --restore-previous
@@ -57,30 +57,30 @@ Prebuilt packages for every release are published on both **[GitHub Releases](ht
 ### Arch Linux / CachyOS / EndeavourOS / Manjaro (`.pkg.tar.zst` / pacman)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.1.0/ChromeRemoteWayland-2.1.0-1-x86_64.pkg.tar.zst
-sudo pacman -U ChromeRemoteWayland-2.1.0-1-x86_64.pkg.tar.zst
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.1.1/ChromeRemoteWayland-2.1.1-1-x86_64.pkg.tar.zst
+sudo pacman -U ChromeRemoteWayland-2.1.1-1-x86_64.pkg.tar.zst
 ```
 
 ### Debian / Ubuntu / Linux Mint / Pop!_OS (`.deb`)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.1.0/ChromeRemoteWayland_2.1.0_amd64.deb
-sudo apt install ./ChromeRemoteWayland_2.1.0_amd64.deb
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.1.1/ChromeRemoteWayland_2.1.1_amd64.deb
+sudo apt install ./ChromeRemoteWayland_2.1.1_amd64.deb
 ```
 
 ### Fedora / RHEL / Rocky / AlmaLinux / openSUSE (`.rpm`)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.1.0/ChromeRemoteWayland-2.1.0-1.x86_64.rpm
-sudo dnf install ./ChromeRemoteWayland-2.1.0-1.x86_64.rpm
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.1.1/ChromeRemoteWayland-2.1.1-1.x86_64.rpm
+sudo dnf install ./ChromeRemoteWayland-2.1.1-1.x86_64.rpm
 ```
 
 ### Portable AppImage (Universal Linux x86_64)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.1.0/ChromeRemoteWayland-2.1.0-x86_64.AppImage
-chmod +x ChromeRemoteWayland-2.1.0-x86_64.AppImage
-./ChromeRemoteWayland-2.1.0-x86_64.AppImage
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.1.1/ChromeRemoteWayland-2.1.1-x86_64.AppImage
+chmod +x ChromeRemoteWayland-2.1.1-x86_64.AppImage
+./ChromeRemoteWayland-2.1.1-x86_64.AppImage
 ```
 
 After installing a system package (`.pkg.tar.zst` / `.deb` / `.rpm`), run as your normal desktop user (**not** root):
@@ -129,7 +129,8 @@ Stock Google Chrome Remote Desktop on Linux either spawns a separate virtual X11
   - **Live Remote Session Presence**: Shows who is currently connected (Google account email), connection route (`direct` / `stun` / `relay`), and session duration right inside the tray menu, tooltip, and Control Center.
   - **Automatic PipeWire Remote Audio Routing (`Auto-Route Audio to Remote Session`)**: Automatically switches audio output (including active playing streams) to Google CRD's native PipeWire sink (`crd_audio_sink`) when a remote client connects, and automatically restores your previous headset/speakers when the remote session ends.
   - **Optional Desktop Notifications**: Native D-Bus alerts whenever a remote client connects, disconnects, or fails PIN authentication (`Access denied`).
-  - **Accidental Disconnect Protection**: Warns for confirmation before stopping, restarting, removing registration, or resetting monitor permissions while a remote client is connected.
+  - **Accidental Disconnect Protection**: Warns for confirmation before stopping, restarting, removing registration, resetting monitor permissions, or stopping all services while a remote client is connected.
+  - **Explicit Exit Controls**: Choose clearly between **Quit Tray Icon (Keep Running in Background)** or **Stop All Services & Quit** (stops the remote host, stops the watchdog, restores audio, and exits the tray — leaving 0 background processes, with confirmation if a remote client is connected).
   - **Built-In Software Updates**:
     - Automatically checks GitHub/GitLab for new releases (toggleable) and adds a **Check for Updates...** dialog.
     - For user/`curl`/AppImage installations: downloads, verifies **SHA-256**, and installs updates in-place — **defaulting to keeping the active remote host running when a client is connected** so you never drop your remote session!
@@ -173,7 +174,7 @@ chrome-remote-wayland window         # Open GTK3 Control Center (great on GNOME 
 chrome-remote-wayland setup          # Open Google Account registration wizard
 chrome-remote-wayland status         # Print live host, client, desktop & watchdog status (--json supported)
 chrome-remote-wayland audio          # Check/route/restore remote PipeWire audio (audio status|connect|disconnect)
-chrome-remote-wayland start|stop|restart
+chrome-remote-wayland start|stop|stop-all|restart
 chrome-remote-wayland enable|disable # Toggle autostart for host, watchdog & tray
 chrome-remote-wayland check-update   # Check GitHub/GitLab for newer releases
 chrome-remote-wayland update         # Safe in-place update (pass --restart-host to also restart host)

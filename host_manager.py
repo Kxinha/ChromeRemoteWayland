@@ -54,7 +54,7 @@ GITLAB_REPO = 'kxinha/ChromeRemoteWayland'
 GITHUB_URL = f'https://github.com/{GITHUB_REPO}'
 GITLAB_URL = f'https://gitlab.com/{GITLAB_REPO}'
 UPSTREAM_URL = 'https://github.com/Nyvrane/crd-wayland-monitor'
-VERSION = '2.1.0'
+VERSION = '2.1.1'
 
 UPDATE_CACHE_TTL_S = 6 * 3600
 
@@ -985,6 +985,8 @@ def start_host():
     res = _userctl('start', HOST_UNIT, timeout=30)
     if res.returncode != 0:
         raise RuntimeError(res.stderr.strip() or res.stdout.strip() or 'Failed to start service.')
+    if unit_state(WATCHDOG_TIMER)[1] == 'enabled':
+        _userctl('start', WATCHDOG_TIMER)
 
 
 def stop_host():
@@ -995,6 +997,22 @@ def stop_host():
         raise RuntimeError(res.stderr.strip() or res.stdout.strip() or 'Failed to stop service.')
 
 
+def stop_all_services():
+    """Stop the remote host, watchdog timer/service, restore audio, and exit the tray daemon.
+
+    Leaves zero ChromeRemoteWayland or Google CRD background processes running while
+    preserving the user's Login autostart preferences for future boots.
+    """
+    STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
+    atomic_write(PAUSED_FILE, f'{int(time.time())}\n', mode=0o600)
+    restore_audio_from_remote()
+    res = _userctl('stop', HOST_UNIT, timeout=30)
+    if res.returncode != 0:
+        raise RuntimeError(res.stderr.strip() or res.stdout.strip() or 'Failed to stop remote host.')
+    _userctl('stop', WATCHDOG_TIMER, WATCHDOG_UNIT, timeout=15)
+    _userctl('stop', TRAY_UNIT, timeout=15)
+
+
 def restart_host():
     ensure_settings_for_active_host()
     STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -1002,6 +1020,8 @@ def restart_host():
     res = _userctl('restart', HOST_UNIT, timeout=45)
     if res.returncode != 0:
         raise RuntimeError(res.stderr.strip() or res.stdout.strip() or 'Failed to restart service.')
+    if unit_state(WATCHDOG_TIMER)[1] == 'enabled':
+        _userctl('start', WATCHDOG_TIMER)
 
 
 def set_host_autostart(enabled):
