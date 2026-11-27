@@ -2,6 +2,29 @@
 
 All notable changes to **ChromeRemoteWayland** are documented here.
 
+## [1.1.0] - 2026-11-27
+
+### Added
+- **Live Remote Client Presence (`host_manager.py`, `tray.py`)**:
+  - Tracks authenticated Chrome Remote Desktop client sessions from the active
+    host invocation journal, including client email, connection type
+    (`direct` / `stun` / `relay`), and session duration.
+  - New **Blue "In Use" tray icon (`icons/crd-wayland-connected.svg`)** and live
+    KDE Plasma tray tooltip/title showing active client sessions at a glance.
+  - Dedicated `Client:` status row in the tray menu showing the connected user,
+    route, and duration (or `No active remote session` when idle).
+- **Desktop Connection Notifications (`tray.py`, `host_manager.py`)**:
+  - Sends native desktop notifications via `notify-send` when a remote client
+    connects, disconnects, or fails authentication (`Access denied` / invalid PIN).
+  - Toggleable via the **Notify on Client Connect / Disconnect** menu checkbox,
+    persisted in `~/.local/state/crd-wayland-monitor/tray-prefs.json` (`0600`).
+- **Accidental Disconnect Guard (`tray.py`)**:
+  - Displays a confirmation warning before stopping, restarting, resetting
+    monitor permission, or removing registration while a remote client is active.
+- **Unit Tests (`test_host_manager.py`)**:
+  - Added tests covering authenticated client lifecycle parsing, multi-client
+    handling, `Access denied` detection, and tray preference persistence.
+
 ## [1.0.0] - 2026-11-27
 
 Initial release of **ChromeRemoteWayland**, building on

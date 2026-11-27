@@ -8,6 +8,7 @@ import argparse
 import fcntl
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -33,12 +34,38 @@ import host_manager as hm  # noqa: E402
 
 ICON_DIR = ROOT / 'icons'
 ICON_MAP = {
+    'connected': 'crd-wayland-connected',
     'online': 'crd-wayland-online',
     'warn': 'crd-wayland-warn',
     'offline': 'crd-wayland-offline',
     'unregistered': 'crd-wayland-unregistered',
 }
 LOCK_PATH = Path('/run/user') / str(os.getuid()) / 'crd-wayland-tray.lock'
+
+
+def send_notification(summary, body, icon_name='crd-wayland-connected', urgency='normal'):
+    if not shutil.which('notify-send'):
+        return
+    icon_file = ICON_DIR / f'{icon_name}.svg'
+    icon_arg = str(icon_file) if icon_file.exists() else 'preferences-desktop-remote-desktop'
+    subprocess.Popen(
+        ['notify-send', '-a', 'ChromeRemoteWayland', '-u', urgency, '-i', icon_arg, summary, body],
+        env=hm.user_env(),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def format_duration(since_ts):
+    if not since_ts:
+        return 'just now'
+    delta = max(0, int(time.time() - float(since_ts)))
+    if delta < 60:
+        return f'{delta}s'
+    if delta < 3600:
+        return f'{delta // 60}m'
+    hours, rem = divmod(delta, 3600)
+    return f'{hours}h {rem // 60}m'
 
 
 def open_url(url):
@@ -354,6 +381,8 @@ class TrayApp:
         self._updating_menu = False
         self._polling = False
         self._snapshot = None
+        self._known_clients = None  # None until first snapshot completes
+        self._known_denied_ts = None
         self._reg_dialog = None
         self._log_dialog = None
 
@@ -381,9 +410,12 @@ class TrayApp:
         # Live status header
         self.status_item = Gtk.MenuItem(label='Checking status...')
         self.status_item.set_sensitive(False)
+        self.client_item = Gtk.MenuItem(label='Session: Checking...')
+        self.client_item.set_sensitive(False)
         self.detail_item = Gtk.MenuItem(label='Watchdog: checking...')
         self.detail_item.set_sensitive(False)
         self.menu.append(self.status_item)
+        self.menu.append(self.client_item)
         self.menu.append(self.detail_item)
         self.menu.append(Gtk.SeparatorMenuItem())
 
@@ -399,16 +431,19 @@ class TrayApp:
         self.menu.append(self.check_now_item)
         self.menu.append(Gtk.SeparatorMenuItem())
 
-        # Autostart & Watchdog checkboxes
+        # Autostart, Watchdog & Notification checkboxes
         self.autostart_host_item = Gtk.CheckMenuItem(label='Start Remote Access on Login')
         self.autostart_host_item.connect('toggled', self._on_toggle_host_autostart)
         self.watchdog_item = Gtk.CheckMenuItem(label='Self-Healing Watchdog (60s)')
         self.watchdog_item.connect('toggled', self._on_toggle_watchdog)
         self.autostart_tray_item = Gtk.CheckMenuItem(label='Start Tray Icon on Login')
         self.autostart_tray_item.connect('toggled', self._on_toggle_tray_autostart)
+        self.notify_item = Gtk.CheckMenuItem(label='Notify on Client Connect / Disconnect')
+        self.notify_item.connect('toggled', self._on_toggle_notifications)
         self.menu.append(self.autostart_host_item)
         self.menu.append(self.watchdog_item)
         self.menu.append(self.autostart_tray_item)
+        self.menu.append(self.notify_item)
         self.menu.append(Gtk.SeparatorMenuItem())
 
         # Google Account & Machine submenu
@@ -468,15 +503,83 @@ class TrayApp:
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _maybe_notify_client_changes(self, snap):
+        current_map = {c['jid']: c for c in snap.get('connected_clients', [])}
+        last_denied = snap.get('last_denied')
+        denied_ts = last_denied['timestamp'] if last_denied else None
+
+        if self._known_clients is None:
+            self._known_clients = current_map
+            self._known_denied_ts = denied_ts
+            return
+
+        if snap.get('notify_connections', True):
+            for jid, client in current_map.items():
+                if jid not in self._known_clients:
+                    route = f" via {client['connection']}" if client.get('connection') else ''
+                    send_notification(
+                        'Remote client connected',
+                        f"{client['email']} connected{route}.",
+                        icon_name='crd-wayland-connected',
+                    )
+            for jid, client in self._known_clients.items():
+                if jid not in current_map:
+                    send_notification(
+                        'Remote client disconnected',
+                        f"{client['email']} ended the remote session.",
+                        icon_name='crd-wayland-online',
+                    )
+            if denied_ts and denied_ts != self._known_denied_ts:
+                send_notification(
+                    'Remote access denied (invalid PIN)',
+                    f"Rejected connection attempt from {last_denied['email']}.",
+                    icon_name='crd-wayland-warn',
+                    urgency='critical',
+                )
+
+        self._known_clients = current_map
+        self._known_denied_ts = denied_ts
+
     def _apply_snapshot(self, snap):
         self._snapshot = snap
+        self._maybe_notify_client_changes(snap)
         self._updating_menu = True
         try:
             icon_name = ICON_MAP.get(snap['level'], 'crd-wayland-unregistered')
             self.indicator.set_icon_full(icon_name, snap['headline'])
 
-            bullet = {'online': '●', 'warn': '◐', 'offline': '○', 'unregistered': '◌'}.get(snap['level'], '○')
+            clients = snap.get('connected_clients', [])
+            if clients:
+                c0 = clients[0]
+                route_part = f" · {c0['connection']}" if c0.get('connection') else ''
+                extra_tip = f' (+{len(clients) - 1})' if len(clients) > 1 else ''
+                self.indicator.set_title(
+                    f"ChromeRemoteWayland — In Use: {c0['email']}{route_part}{extra_tip}"
+                )
+            else:
+                self.indicator.set_title(f"ChromeRemoteWayland — {snap['headline']}")
+
+            bullet = {
+                'connected': '◉',
+                'online': '●',
+                'warn': '◐',
+                'offline': '○',
+                'unregistered': '◌',
+            }.get(snap['level'], '○')
             self.status_item.set_label(f"{bullet} {snap['headline']}")
+
+            if clients:
+                c = clients[0]
+                parts = [c['email']]
+                if c.get('connection'):
+                    parts.append(c['connection'])
+                parts.append(format_duration(c.get('connected_at')))
+                extra = f' (+{len(clients) - 1} more)' if len(clients) > 1 else ''
+                self.client_item.set_label(f"Client: {' · '.join(parts)}{extra}")
+            elif snap['host_active'] == 'active':
+                self.client_item.set_label('Client: No active remote session')
+            else:
+                self.client_item.set_label('Client: Host not running')
 
             wd_state = snap['watchdog_state']
             if not snap['watchdog_enabled'] and not snap['watchdog_active']:
@@ -503,8 +606,28 @@ class TrayApp:
             self.autostart_host_item.set_sensitive(has_host)
             self.watchdog_item.set_active(snap['watchdog_enabled'] or snap['watchdog_active'])
             self.autostart_tray_item.set_active(snap['tray_enabled'])
+            self.notify_item.set_active(snap.get('notify_connections', True))
         finally:
             self._updating_menu = False
+
+    def _confirm_if_client_connected(self, action_label):
+        clients = (self._snapshot or {}).get('connected_clients', [])
+        if not clients:
+            return True
+        emails = ', '.join(sorted({c['email'] for c in clients}))
+        dialog = Gtk.MessageDialog(
+            flags=Gtk.DialogFlags.MODAL,
+            message_type=Gtk.MessageType.WARNING,
+            buttons=Gtk.ButtonsType.YES_NO,
+            text=f'{action_label} while a remote client is connected?',
+        )
+        dialog.format_secondary_text(
+            f'Active remote session: {emails}.\n\n'
+            'Continuing will immediately disconnect the active remote session.'
+        )
+        response = dialog.run()
+        dialog.destroy()
+        return response == Gtk.ResponseType.YES
 
     def _run_bg(self, fn, error_title):
         def worker():
@@ -522,11 +645,15 @@ class TrayApp:
             return
         running = self._snapshot['host_active'] in ('active', 'activating', 'reloading')
         if running:
+            if not self._confirm_if_client_connected('Stop Remote Access'):
+                return
             self._run_bg(hm.stop_host, 'Could not stop remote access')
         else:
             self._run_bg(hm.start_host, 'Could not start remote access')
 
     def _on_restart_host(self, *_):
+        if not self._confirm_if_client_connected('Restart Remote Access'):
+            return
         self._run_bg(hm.restart_host, 'Could not restart remote access')
 
     def _on_run_watchdog_now(self, *_):
@@ -550,6 +677,18 @@ class TrayApp:
         desired = item.get_active()
         self._run_bg(lambda: hm.set_tray_autostart(desired), 'Could not change tray autostart')
 
+    def _on_toggle_notifications(self, item):
+        if self._updating_menu:
+            return
+        desired = item.get_active()
+
+        def save():
+            prefs = hm.read_tray_prefs()
+            prefs['notify_connections'] = desired
+            hm.write_tray_prefs(prefs)
+
+        self._run_bg(save, 'Could not save notification preference')
+
     def _open_registration_wizard(self):
         if self._reg_dialog is not None:
             self._reg_dialog.present()
@@ -567,6 +706,15 @@ class TrayApp:
         box = dialog.get_content_area()
         box.set_spacing(10)
 
+        clients = (self._snapshot or {}).get('connected_clients', [])
+        active_warn = ''
+        if clients:
+            emails = GLib.markup_escape_text(', '.join(sorted({c['email'] for c in clients})))
+            active_warn = (
+                f'\n\n<span foreground="#f59e0b"><b>Active remote session: {emails}.</b></span>\n'
+                'Removing registration will immediately disconnect this remote session.'
+            )
+
         lbl = Gtk.Label()
         lbl.set_xalign(0)
         lbl.set_line_wrap(True)
@@ -574,6 +722,7 @@ class TrayApp:
             f"<b>Remove local registration for \"{GLib.markup_escape_text(host['host_name'])}\"?</b>\n\n"
             'This will stop remote access and delete the local Chrome Remote Desktop host '
             'configuration files so you can unregister this PC or link it to a different Google account.'
+            + active_warn
         )
         box.pack_start(lbl, False, False, 0)
 
@@ -613,16 +762,24 @@ class TrayApp:
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_reset_portal(self, *_):
-        dialog = Gtk.MessageDialog(
-            flags=Gtk.DialogFlags.MODAL,
-            message_type=Gtk.MessageType.QUESTION,
-            buttons=Gtk.ButtonsType.YES_NO,
-            text='Reset KDE screen-sharing permission?',
-        )
-        dialog.format_secondary_text(
+        clients = (self._snapshot or {}).get('connected_clients', [])
+        msg_type = Gtk.MessageType.WARNING if clients else Gtk.MessageType.QUESTION
+        secondary = (
             'This clears the saved portal token and restarts the host so KDE will ask you to choose '
             'which physical monitor to share.'
         )
+        if clients:
+            emails = ', '.join(sorted({c['email'] for c in clients}))
+            secondary += (
+                f'\n\nWARNING: Active remote session ({emails}) will be disconnected immediately.'
+            )
+        dialog = Gtk.MessageDialog(
+            flags=Gtk.DialogFlags.MODAL,
+            message_type=msg_type,
+            buttons=Gtk.ButtonsType.YES_NO,
+            text='Reset KDE screen-sharing permission?',
+        )
+        dialog.format_secondary_text(secondary)
         response = dialog.run()
         dialog.destroy()
         if response == Gtk.ResponseType.YES:

@@ -88,6 +88,64 @@ class HostManagerTests(unittest.TestCase):
                 self.assertFalse(settings.exists())
                 self.assertTrue(token.exists())
 
+    def test_parse_connected_clients_lifecycle(self):
+        entries = [
+            (1000.0, 'Client connected: alice@example.com/chromoting_ftl_aaa'),
+            (1001.0, 'Client authenticated: alice@example.com/chromoting_ftl_aaa'),
+            (
+                1002.0,
+                "Channel IP for client: alice@example.com/chromoting_ftl_aaa "
+                "ip='198.51.100.10:20387' host_ip='192.0.2.5:22989' channel='' connection='relay'",
+            ),
+            (1010.0, 'Client connected: bob@example.com/chromoting_ftl_bbb'),
+        ]
+        clients, denied = hm.parse_connected_clients(entries)
+        self.assertIsNone(denied)
+        # Pre-auth-only client (bob) must not appear as connected yet
+        self.assertEqual(len(clients), 1)
+        self.assertEqual(clients[0]['email'], 'alice@example.com')
+        self.assertEqual(clients[0]['jid'], 'alice@example.com/chromoting_ftl_aaa')
+        self.assertEqual(clients[0]['remote_ip'], '198.51.100.10:20387')
+        self.assertEqual(clients[0]['connection'], 'relay')
+        self.assertEqual(clients[0]['connected_at'], 1001.0)
+
+        # Disconnect removes alice cleanly (including repeated disconnect lines)
+        entries.extend([
+            (1020.0, 'Client disconnected: alice@example.com/chromoting_ftl_aaa; error = OK'),
+            (1020.1, 'Client disconnected: alice@example.com/chromoting_ftl_aaa'),
+        ])
+        clients, denied = hm.parse_connected_clients(entries)
+        self.assertEqual(clients, [])
+        self.assertIsNone(denied)
+
+    def test_parse_connected_clients_multi_and_denied(self):
+        entries = [
+            (2000.0, 'Access denied for client: intruder@example.com/chromoting_ftl_bad'),
+            (2005.0, 'Client authenticated: first@example.com/chromoting_ftl_111'),
+            (2006.0, "Channel IP for client: first@example.com/chromoting_ftl_111 ip='203.0.113.1:5000' connection='direct'"),
+            (2010.0, 'Client authenticated: second@example.com/chromoting_ftl_222'),
+            (2015.0, 'Client disconnected: first@example.com/chromoting_ftl_111; error = PEER_IS_OFFLINE'),
+        ]
+        clients, denied = hm.parse_connected_clients(entries)
+        self.assertEqual(len(clients), 1)
+        self.assertEqual(clients[0]['email'], 'second@example.com')
+        self.assertIsNotNone(denied)
+        self.assertEqual(denied['email'], 'intruder@example.com')
+        self.assertEqual(denied['timestamp'], 2000.0)
+
+    def test_tray_prefs_defaults_and_persistence(self):
+        with tempfile.TemporaryDirectory(prefix='crd-prefs-test-') as tmp:
+            state_dir = Path(tmp) / 'state'
+            prefs_file = state_dir / 'tray-prefs.json'
+            with patch.object(hm, 'STATE', state_dir), patch.object(hm, 'TRAY_PREFS_FILE', prefs_file):
+                self.assertEqual(hm.read_tray_prefs(), {'notify_connections': True})
+                hm.write_tray_prefs({'notify_connections': False})
+                self.assertTrue(prefs_file.exists())
+                self.assertEqual(prefs_file.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(hm.read_tray_prefs(), {'notify_connections': False})
+                prefs_file.write_text('{corrupt-json')
+                self.assertEqual(hm.read_tray_prefs(), {'notify_connections': True})
+
 
 if __name__ == '__main__':
     unittest.main()

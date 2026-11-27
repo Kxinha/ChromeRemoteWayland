@@ -11,3 +11,4 @@ portal-token
 watchdog-state.json
 previous-system-service.json
 paused-by-user
+tray-prefs.json

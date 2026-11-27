@@ -22,6 +22,8 @@ WATCHDOG_STATE_FILE = STATE / 'watchdog-state.json'
 PAUSED_FILE = STATE / 'paused-by-user'
 PREVIOUS_SYS_FILE = STATE / 'previous-system-service.json'
 
+TRAY_PREFS_FILE = STATE / 'tray-prefs.json'
+
 HOST_UNIT = 'app-local.crd.WaylandMonitor.service'
 WATCHDOG_UNIT = 'crd-wayland-watchdog.service'
 WATCHDOG_TIMER = 'crd-wayland-watchdog.timer'
@@ -36,7 +38,14 @@ DEFAULT_REDIRECT_URL = 'https://remotedesktop.google.com/_/oauthredirect'
 GITHUB_URL = 'https://github.com/Kxinha/ChromeRemoteWayland'
 GITLAB_URL = 'https://gitlab.com/kxinha/ChromeRemoteWayland'
 UPSTREAM_URL = 'https://github.com/Nyvrane/crd-wayland-monitor'
-VERSION = '1.0.0'
+VERSION = '1.1.0'
+
+_CLIENT_AUTH_RE = re.compile(r'Client authenticated:\s+(\S+)')
+_CLIENT_DISC_RE = re.compile(r'Client disconnected:\s+([^\s;]+)')
+_CLIENT_DENIED_RE = re.compile(r'Access denied for client:\s+(\S+)')
+_CLIENT_IP_RE = re.compile(
+    r"Channel IP for client:\s+(\S+)\s+ip='([^']*)'(?:\s+host_ip='[^']*')?(?:\s+channel='[^']*')?(?:\s+connection='([^']*)')?"
+)
 
 
 def user_env():
@@ -210,6 +219,114 @@ def read_watchdog_state():
         return {}
 
 
+def read_tray_prefs():
+    defaults = {'notify_connections': True}
+    try:
+        data = json.loads(TRAY_PREFS_FILE.read_text())
+        if isinstance(data, dict):
+            defaults.update(data)
+    except (OSError, ValueError):
+        pass
+    return defaults
+
+
+def write_tray_prefs(prefs):
+    STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
+    atomic_write(TRAY_PREFS_FILE, json.dumps(prefs, indent=2) + '\n', mode=0o600)
+
+
+def parse_connected_clients(log_entries):
+    """Parse (timestamp_s, message) entries from a single host invocation.
+
+    Returns (connected_clients_list, last_denied_dict_or_none).
+    Only clients that completed authentication ('Client authenticated:') are
+    reported as connected; disconnects remove them cleanly.
+    """
+    active = {}
+    last_denied = None
+
+    for ts, msg in log_entries:
+        m_auth = _CLIENT_AUTH_RE.search(msg)
+        if m_auth:
+            jid = m_auth.group(1)
+            email = jid.split('/', 1)[0]
+            active[jid] = {
+                'jid': jid,
+                'email': email,
+                'connected_at': float(ts),
+                'remote_ip': '',
+                'connection': '',
+            }
+            continue
+
+        m_ip = _CLIENT_IP_RE.search(msg)
+        if m_ip:
+            jid = m_ip.group(1)
+            if jid in active:
+                active[jid]['remote_ip'] = m_ip.group(2)
+                active[jid]['connection'] = m_ip.group(3) or ''
+            continue
+
+        m_disc = _CLIENT_DISC_RE.search(msg)
+        if m_disc:
+            jid = m_disc.group(1)
+            active.pop(jid, None)
+            continue
+
+        m_denied = _CLIENT_DENIED_RE.search(msg)
+        if m_denied:
+            jid = m_denied.group(1)
+            last_denied = {
+                'jid': jid,
+                'email': jid.split('/', 1)[0],
+                'timestamp': float(ts),
+            }
+
+    clients = sorted(active.values(), key=lambda c: c['connected_at'])
+    return clients, last_denied
+
+
+def get_connected_clients():
+    """Inspect the active host invocation journal to list currently connected clients."""
+    inv = _userctl('show', HOST_UNIT, '-p', 'InvocationID', '--value').stdout.strip()
+    if not inv:
+        return [], None
+    try:
+        res = subprocess.run(
+            [
+                'journalctl', '--user', f'_SYSTEMD_INVOCATION_ID={inv}',
+                '--output=json', '--no-pager',
+            ],
+            env=user_env(), capture_output=True, text=True, timeout=8,
+        )
+        if res.returncode != 0:
+            return [], None
+    except (OSError, subprocess.SubprocessError):
+        return [], None
+
+    entries = []
+    for line in res.stdout.splitlines():
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+            msg = obj.get('MESSAGE', '')
+            if isinstance(msg, list):
+                msg = bytes(msg).decode('utf-8', errors='replace')
+            msg_s = str(msg)
+            if (
+                'Client authenticated:' in msg_s
+                or 'Client disconnected:' in msg_s
+                or 'Channel IP for client:' in msg_s
+                or 'Access denied for client:' in msg_s
+            ):
+                ts_us = int(obj.get('__REALTIME_TIMESTAMP', '0'))
+                entries.append((ts_us / 1_000_000.0, msg_s))
+        except (ValueError, TypeError):
+            continue
+    return parse_connected_clients(entries)
+
+
 def get_status_snapshot():
     """Collect a complete, thread-safe status snapshot for the tray icon and CLI."""
     pkg_ok = crd_package_installed()
@@ -218,8 +335,10 @@ def get_status_snapshot():
     wd_active, wd_enabled = unit_state(WATCHDOG_TIMER)
     tray_active, tray_enabled = unit_state(TRAY_UNIT)
     wd_state = read_watchdog_state()
+    prefs = read_tray_prefs()
     paused = PAUSED_FILE.exists()
     monitor = active_screencast_monitor() if host_active == 'active' else None
+    clients, last_denied = get_connected_clients() if host_active == 'active' else ([], None)
     has_token = TOKEN_FILE.exists()
 
     if not pkg_ok:
@@ -236,6 +355,11 @@ def get_status_snapshot():
         elif wd_state.get('last_status') in ('cooldown', 'storm-guard'):
             level = 'warn'
             headline = f'Recovering — {host["host_name"]}'
+        elif clients:
+            level = 'connected'
+            mon_part = f' ({monitor})' if monitor else ''
+            count_lbl = '1 client' if len(clients) == 1 else f'{len(clients)} clients'
+            headline = f'In Use ({count_lbl}) — {host["host_name"]}{mon_part}'
         else:
             level = 'online'
             mon_part = f' ({monitor})' if monitor else ''
@@ -260,6 +384,9 @@ def get_status_snapshot():
         'tray_enabled': tray_enabled == 'enabled',
         'paused_by_user': paused,
         'monitor': monitor,
+        'connected_clients': clients,
+        'last_denied': last_denied,
+        'notify_connections': bool(prefs.get('notify_connections', True)),
         'has_portal_token': has_token,
         'watchdog_state': wd_state,
     }

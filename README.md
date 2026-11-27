@@ -25,9 +25,12 @@ Stock Google Chrome Remote Desktop on Linux either spawns a separate virtual X11
 ## Features
 
 - **Native System Tray Icon (`crd-wayland-tray.service`)**
-  - Dynamic status icon: **Green** (Online & healthy), **Amber** (Starting / awaiting KDE screen-share approval / recovering), **Red** (Stopped / error), **Grey** (Not registered).
+  - Dynamic status icon & hover tooltip: **Blue** (Remote client connected / In Use), **Green** (Online & ready), **Amber** (Starting / awaiting KDE screen-share approval / recovering), **Red** (Stopped / error), **Grey** (Not registered).
+  - **Live Remote Session Presence**: Shows who is currently connected (Google account email), connection route (`direct` / `stun` / `relay`), and session duration right inside the tray menu and tooltip.
+  - **Optional Desktop Notifications**: Toggleable desktop alerts (`notify-send`) whenever a remote client connects, disconnects, or fails PIN authentication (`Access denied`).
+  - **Accidental Disconnect Protection**: Warns for confirmation before stopping, restarting, removing registration, or resetting monitor permissions while a remote client is connected.
   - **Start / Stop / Restart Remote Access** (manual stop sets a pause flag so the watchdog never fights you).
-  - **Autostart Toggles**: Independently enable/disable **Start Remote Access on Login**, **Self-Healing Watchdog (60s)**, and **Start Tray Icon on Login**.
+  - **Autostart Toggles**: Independently enable/disable **Start Remote Access on Login**, **Self-Healing Watchdog (60s)**, **Start Tray Icon on Login**, and **Notify on Client Connect / Disconnect**.
   - **Guided Google Account & Machine Wizard**:
     - Register a new machine or switch to a different Google account directly from the tray.
     - Parses Google's `remotedesktop.google.com/headless` command automatically (no Arch `$(hostname)` failure).
@@ -55,10 +58,10 @@ Stock Google Chrome Remote Desktop on Linux either spawns a separate virtual X11
 - Build & tray dependencies:
 
 ```sh
-sudo pacman -S --needed base-devel glib2 pipewire python pkgconf python-gobject gtk3 libayatana-appindicator
+sudo pacman -S --needed base-devel glib2 pipewire python pkgconf python-gobject gtk3 libayatana-appindicator libnotify
 ```
 
-*(If you don't want the system tray icon, `python-gobject`, `gtk3`, and `libayatana-appindicator` are optional — install with `--no-tray`.)*
+*(If you don't want the system tray icon, `python-gobject`, `gtk3`, `libayatana-appindicator`, and `libnotify` are optional — install with `--no-tray`.)*
 
 ---
 

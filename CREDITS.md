@@ -46,11 +46,13 @@ during daily use on Arch Linux + KDE Plasma 6 Wayland with CRD 159+:
 4. **Hardened Boot & Crash Resilience (`app-local.crd.WaylandMonitor.service`, `launch.py`)**
    - Adds `StartLimitIntervalSec=0`, `Restart=always`, explicit KWin/PipeWire/Portal
      ordering, and PipeWire socket readiness polling on login.
-5. **Native System Tray & Guided Google Account Wizard (`tray.py`, `host_manager.py`)**
-   - Live status tray icon (GTK3 + AyatanaAppIndicator3) with Start/Stop/Restart,
-     Autostart & Watchdog toggles, Monitor Permission Reset, Guided Google Account
-     Registration / Account Switching Wizard, Machine Unregistration, and Live Log
-     Viewer.
+5. **Native System Tray, Live Presence & Guided Google Account Wizard (`tray.py`, `host_manager.py`)**
+   - Live status tray icon (GTK3 + AyatanaAppIndicator3) with active remote client
+     presence (dedicated connected icon, client email/route/duration, optional
+     connect/disconnect/invalid-PIN desktop notifications, and accidental disconnect
+     warnings), Start/Stop/Restart, Autostart & Watchdog toggles, Monitor Permission
+     Reset, Guided Google Account Registration / Account Switching Wizard, Machine
+     Unregistration, and Live Log Viewer.
 
 ## Third-Party Software
 
