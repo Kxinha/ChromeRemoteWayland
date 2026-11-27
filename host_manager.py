@@ -492,7 +492,10 @@ def is_newer_version(latest, current=VERSION):
 def _fetch_redirect_tag(url, timeout=8):
     req = urllib.request.Request(
         url,
-        headers={'User-Agent': f'ChromeRemoteWayland/{VERSION}'},
+        headers={
+            'User-Agent': f'ChromeRemoteWayland/{VERSION}',
+            'Accept': '*/*',
+        },
         method='HEAD',
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
