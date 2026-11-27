@@ -39,6 +39,7 @@ class InstallerTests(unittest.TestCase):
             force_desktop=False,
             skip_host_restart=False,
             prebuilt_so=None,
+            prebuilt_tray=None,
         )
 
     def registration(self, suffix=''):
@@ -69,8 +70,13 @@ class InstallerTests(unittest.TestCase):
         def fake_build(output):
             output.write_bytes(b'test-library')
 
+        def fake_build_tray(output):
+            output.write_bytes(b'test-tray-bin')
+
         with patch.object(installer, 'verify_requirements'), \
              patch.object(installer, 'build', side_effect=fake_build), \
+             patch.object(installer, 'can_compile_tray', return_value=True), \
+             patch.object(installer, 'build_tray', side_effect=fake_build_tray), \
              patch.object(installer, 'tray_dependencies_available', return_value=True), \
              patch.object(installer, 'userctl') as ctl, \
              patch.object(installer, 'run'), \
@@ -79,11 +85,13 @@ class InstallerTests(unittest.TestCase):
             installer.install(self.args)
 
         self.assertFalse((installer.STATE / 'settings.json').exists())
+        self.assertTrue((installer.DEST / 'crd-tray').is_file())
         self.assertTrue((installer.DEST / 'tray.py').is_file())
         self.assertTrue((installer.DEST / 'host_manager.py').is_file())
         self.assertTrue((installer.DEST / 'cli.py').is_file())
         self.assertTrue((installer.BIN_DIR / 'chrome-remote-wayland').is_file())
         self.assertTrue((installer.CONFIG / 'systemd/user' / installer.TRAY_UNIT).is_file())
+        self.assertIn('crd-tray', (installer.CONFIG / 'systemd/user' / installer.TRAY_UNIT).read_text())
         self.assertIn(unittest.mock.call('reenable', installer.TRAY_UNIT), ctl.call_args_list)
         self.assertNotIn(unittest.mock.call('restart', installer.UNIT), ctl.call_args_list)
         popen.assert_called_once()
@@ -98,6 +106,7 @@ class InstallerTests(unittest.TestCase):
 
         with patch.object(installer, 'verify_requirements'), \
              patch.object(installer, 'build', side_effect=fake_build), \
+             patch.object(installer, 'can_compile_tray', return_value=False), \
              patch.object(installer, 'tray_dependencies_available', return_value=True), \
              patch.object(installer, 'stop_previous_system_host'), \
              patch.object(installer, 'userctl') as ctl, \
@@ -118,6 +127,7 @@ class InstallerTests(unittest.TestCase):
 
         with patch.object(installer, 'verify_requirements'), \
              patch.object(installer, 'build', side_effect=fake_build), \
+             patch.object(installer, 'can_compile_tray', return_value=False), \
              patch.object(installer, 'userctl') as ctl, \
              patch.object(installer, 'stop_previous_system_host'), \
              patch.object(installer, 'run'), \

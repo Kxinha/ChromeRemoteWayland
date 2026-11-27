@@ -2,9 +2,9 @@
 # Upstream foundation: Nyvrane/crd-wayland-monitor (MIT License)
 
 pkgname=chrome-remote-wayland
-pkgver=2.0.0
+pkgver=2.1.0
 pkgrel=1
-pkgdesc="Share your existing KDE Plasma or GNOME Wayland desktop via Google Chrome Remote Desktop with tray controls, self-healing watchdog, and PipeWire guards"
+pkgdesc="Share your existing KDE Plasma or GNOME Wayland desktop via Google Chrome Remote Desktop with ultra-light C tray daemon, auto-audio routing, watchdog, and PipeWire guards"
 arch=('x86_64')
 url="https://github.com/Kxinha/ChromeRemoteWayland"
 license=('MIT')
@@ -13,10 +13,9 @@ depends=('glib2' 'pipewire' 'python' 'systemd' 'xdg-desktop-portal')
 makedepends=('gcc' 'pkgconf')
 optdepends=(
     'chrome-remote-desktop: Google Chrome Remote Desktop host (AUR, required for remote access)'
-    'python-gobject: System tray and GTK3 Control Center'
-    'gtk3: System tray and GTK3 Control Center'
-    'libayatana-appindicator: System tray icon support'
-    'libnotify: Desktop notifications on client connect/disconnect'
+    'python-gobject: On-demand GTK3 Control Center, Setup Wizard, Updater & Log Viewer'
+    'gtk3: On-demand GTK3 Control Center, Setup Wizard, Updater & Log Viewer'
+    'libpulse: pactl for automatic PipeWire/PulseAudio remote audio routing'
     'xdg-desktop-portal-kde: KDE Plasma Wayland portal backend'
     'xdg-desktop-portal-gnome: GNOME Wayland portal backend'
 )
@@ -29,6 +28,9 @@ build() {
     cc -Wall -Wextra -Werror -O2 -fPIC -shared \
         portal-monitor.c -o portal-monitor.so \
         -Wl,--no-as-needed $(pkg-config --cflags --libs gio-unix-2.0 libpipewire-0.3) -ldl
+    cc -Wall -Wextra -Werror -O2 \
+        tray-daemon.c -o crd-tray \
+        $(pkg-config --cflags --libs gio-unix-2.0 libsystemd)
 }
 
 check() {
@@ -40,4 +42,5 @@ package() {
     cd "${srcdir}/ChromeRemoteWayland-${pkgver}"
     sh packaging/stage-system-tree.sh "$PWD" "$pkgdir" 1
     install -Dm755 portal-monitor.so "${pkgdir}/usr/lib/chrome-remote-wayland/portal-monitor.so"
+    install -Dm755 crd-tray "${pkgdir}/usr/lib/chrome-remote-wayland/crd-tray"
 }

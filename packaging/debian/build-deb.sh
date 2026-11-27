@@ -27,8 +27,8 @@ Architecture: ${ARCH}
 Installed-Size: ${INSTALLED_KB}
 Maintainer: Kxinha <110578985+Kxinha@users.noreply.github.com>
 Homepage: https://github.com/Kxinha/ChromeRemoteWayland
-Depends: libc6, libglib2.0-0 | libglib2.0-0t64, libpipewire-0.3-0 | libpipewire-0.3-0t64, python3, systemd, xdg-desktop-portal
-Recommends: python3-gi, gir1.2-gtk-3.0, gir1.2-ayatanaappindicator3-0.1, libnotify-bin
+Depends: libc6, libglib2.0-0 | libglib2.0-0t64, libpipewire-0.3-0 | libpipewire-0.3-0t64, libsystemd0, python3, systemd, xdg-desktop-portal
+Recommends: python3-gi, gir1.2-gtk-3.0, pulseaudio-utils
 Suggests: chrome-remote-desktop, xdg-desktop-portal-kde, xdg-desktop-portal-gnome
 Description: Chrome Remote Desktop on KDE Plasma & GNOME Wayland
  Share your existing KDE Plasma Wayland or GNOME Wayland physical desktop

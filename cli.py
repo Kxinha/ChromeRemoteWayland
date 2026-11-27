@@ -4,7 +4,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent
@@ -32,13 +31,16 @@ def cmd_status(args):
     print(
         f'Services: host={snap["host_active"]} (autostart={"on" if snap["host_enabled"] else "off"}), '
         f'watchdog={"on" if snap["watchdog_enabled"] or snap["watchdog_active"] else "off"}, '
-        f'tray={"on" if snap["tray_enabled"] else "off"}'
+        f'tray={"on" if snap["tray_enabled"] else "off"}, '
+        f'auto-audio={"on" if snap["auto_route_audio"] else "off"}'
     )
     return 0
 
 
 def cmd_check_update(args):
-    info = hm.check_for_updates(force=True, preferred_source=args.source)
+    info = hm.check_for_updates(force=not args.quiet, preferred_source=args.source)
+    if args.quiet:
+        return 0
     if args.json:
         print(json.dumps(info, indent=2))
         return 0
@@ -68,6 +70,41 @@ def cmd_update(args):
     return 0
 
 
+def cmd_audio(args):
+    if args.action == 'connect':
+        res = hm.route_audio_to_remote()
+        if args.json:
+            print(json.dumps(res))
+        elif res.get('routed'):
+            print(f'Audio routed to {res["sink"]} (moved {res.get("moved_streams", 0)} active stream(s)).')
+        else:
+            print(f'Audio not routed: {res.get("reason")}')
+        return 0
+    if args.action == 'disconnect':
+        res = hm.restore_audio_from_remote()
+        if args.json:
+            print(json.dumps(res))
+        elif res.get('restored'):
+            print(f'Restored audio output to {res["sink"]} (moved {res.get("moved_streams", 0)} active stream(s)).')
+        else:
+            print(f'Audio restore skipped: {res.get("reason")}')
+        return 0
+    sink = hm.get_default_audio_sink()
+    sinks = hm.list_audio_sinks()
+    data = {
+        'default_sink': sink,
+        'crd_sink_available': hm.CRD_AUDIO_SINK in sinks,
+        'routed_to_remote': sink == hm.CRD_AUDIO_SINK,
+    }
+    if args.json:
+        print(json.dumps(data, indent=2))
+    else:
+        print(f'Default sink: {sink or "unknown"}')
+        print(f'CRD audio sink available: {"yes" if data["crd_sink_available"] else "no"}')
+        print(f'Currently routed to remote: {"yes" if data["routed_to_remote"] else "no"}')
+    return 0
+
+
 def cmd_enable(_args):
     hm.set_host_autostart(True)
     hm.set_watchdog_enabled(True)
@@ -84,11 +121,15 @@ def cmd_disable(_args):
     return 0
 
 
+def launch_tray_daemon():
+    native_bin = ROOT / 'crd-tray'
+    if native_bin.is_file() and os.access(native_bin, os.X_OK):
+        os.execv(str(native_bin), [str(native_bin)])
+    os.execv(sys.executable, [sys.executable, str(ROOT / 'tray.py'), '--tray'])
+
+
 def launch_gui(flag):
-    cmd = [sys.executable, str(ROOT / 'tray.py')]
-    if flag:
-        cmd.append(flag)
-    os.execv(sys.executable, cmd)
+    os.execv(sys.executable, [sys.executable, str(ROOT / 'tray.py'), flag])
 
 
 def main(argv=None):
@@ -99,7 +140,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest='command')
 
     sub.add_parser('window', help='Open the GTK3 Control Center window (recommended on GNOME).')
-    sub.add_parser('tray', help='Run the system tray icon.')
+    sub.add_parser('tray', help='Run the ultra-light native system tray daemon.')
     sub.add_parser('setup', help='Open the guided Google account registration wizard.')
 
     p_status = sub.add_parser('status', help='Show current host, client, and watchdog status.')
@@ -111,9 +152,14 @@ def main(argv=None):
     sub.add_parser('enable', help='Enable autostart for host, watchdog, and tray.')
     sub.add_parser('disable', help='Disable autostart for host, watchdog, and tray.')
 
+    p_audio = sub.add_parser('audio', help='Route or restore PipeWire/PulseAudio output for remote sessions.')
+    p_audio.add_argument('action', nargs='?', choices=('connect', 'disconnect', 'status'), default='status')
+    p_audio.add_argument('--json', action='store_true')
+
     p_chk = sub.add_parser('check-update', help='Check GitHub/GitLab for a newer release.')
     p_chk.add_argument('--source', choices=('github', 'gitlab'), default='github')
     p_chk.add_argument('--json', action='store_true')
+    p_chk.add_argument('--quiet', action='store_true', help='Update local cache silently.')
 
     p_upd = sub.add_parser('update', help='Download, verify SHA-256, and install the latest user update.')
     p_upd.add_argument('--source', choices=('github', 'gitlab'), default='github')
@@ -134,6 +180,8 @@ def main(argv=None):
         return 0
     if cmd == 'status':
         return cmd_status(args)
+    if cmd == 'audio':
+        return cmd_audio(args)
     if cmd == 'check-update':
         return cmd_check_update(args)
     if cmd == 'update':
@@ -159,7 +207,7 @@ def main(argv=None):
         print(hm.fetch_logs(unit, lines=args.lines))
         return 0
     if cmd == 'tray':
-        launch_gui(None)
+        launch_tray_daemon()
     if cmd == 'setup':
         launch_gui('--setup')
     if cmd == 'window':

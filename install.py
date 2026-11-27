@@ -68,14 +68,14 @@ def distro_deps_hint():
         pass
     tokens = {info.get('ID', '').lower(), *info.get('ID_LIKE', '').lower().split()}
     if 'arch' in tokens:
-        return 'sudo pacman -S --needed base-devel glib2 pipewire python pkgconf python-gobject gtk3 libayatana-appindicator libnotify'
+        return 'sudo pacman -S --needed base-devel glib2 pipewire python pkgconf python-gobject gtk3'
     if 'debian' in tokens or 'ubuntu' in tokens:
-        return 'sudo apt install -y build-essential pkg-config libglib2.0-dev libpipewire-0.3-dev python3 python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 libnotify-bin'
+        return 'sudo apt install -y build-essential pkg-config libglib2.0-dev libpipewire-0.3-dev libsystemd-dev python3 python3-gi gir1.2-gtk-3.0'
     if 'fedora' in tokens or 'rhel' in tokens:
-        return 'sudo dnf install -y gcc pkgconf-pkg-config glib2-devel pipewire-devel python3 python3-gobject gtk3 libayatana-appindicator-gtk3 libnotify'
+        return 'sudo dnf install -y gcc pkgconf-pkg-config glib2-devel pipewire-devel systemd-devel python3 python3-gobject gtk3'
     if 'suse' in tokens:
-        return 'sudo zypper install -y gcc pkg-config glib2-devel pipewire-devel python3 python3-gobject gtk3 typelib-1_0-AyatanaAppIndicator3-0_1 libnotify-tools'
-    return 'Install gcc, pkg-config, glib2-devel, pipewire-devel, python3, PyGObject, GTK3, and libayatana-appindicator'
+        return 'sudo zypper install -y gcc pkg-config glib2-devel pipewire-devel systemd-devel python3 python3-gobject gtk3'
+    return 'Install gcc, pkg-config, glib2-devel, pipewire-devel, systemd-devel, python3, PyGObject, and GTK3'
 
 
 def find_host_configs(argument=None):
@@ -112,6 +112,16 @@ def can_compile():
     return check.returncode == 0
 
 
+def can_compile_tray():
+    if not (shutil.which('cc') and shutil.which('pkg-config') and (SOURCE / 'tray-daemon.c').exists()):
+        return False
+    check = subprocess.run(
+        ['pkg-config', '--exists', 'gio-unix-2.0', 'libsystemd'],
+        env=ENV, capture_output=True,
+    )
+    return check.returncode == 0
+
+
 def build(output):
     flags = shlex.split(
         run(['pkg-config', '--cflags', '--libs', 'gio-unix-2.0', 'libpipewire-0.3'], capture_output=True, text=True).stdout
@@ -120,6 +130,17 @@ def build(output):
         'cc', '-Wall', '-Wextra', '-Werror', '-O2', '-fPIC', '-shared',
         str(SOURCE / 'portal-monitor.c'), '-o', str(output),
         '-Wl,--no-as-needed', *flags, '-ldl',
+    ])
+
+
+def build_tray(output):
+    flags = shlex.split(
+        run(['pkg-config', '--cflags', '--libs', 'gio-unix-2.0', 'libsystemd'], capture_output=True, text=True).stdout
+    )
+    run([
+        'cc', '-Wall', '-Wextra', '-Werror', '-O2',
+        str(SOURCE / 'tray-daemon.c'), '-o', str(output),
+        *flags,
     ])
 
 
@@ -222,8 +243,10 @@ def install(args):
     force_desktop = getattr(args, 'force_desktop', False)
     skip_host_restart = getattr(args, 'skip_host_restart', False)
     prebuilt_arg = getattr(args, 'prebuilt_so', None)
+    prebuilt_tray_arg = getattr(args, 'prebuilt_tray', None)
 
     prebuilt_so = Path(prebuilt_arg) if prebuilt_arg else (SOURCE / 'portal-monitor.so' if (SOURCE / 'portal-monitor.so').is_file() else None)
+    prebuilt_tray = Path(prebuilt_tray_arg) if prebuilt_tray_arg else (SOURCE / 'crd-tray' if (SOURCE / 'crd-tray').is_file() else None)
 
     configs = find_host_configs(args.host_config)
     if args.host_config or len(configs) > 1:
@@ -240,6 +263,7 @@ def install(args):
         host_config(args.host_config)
         return
 
+    has_native_tray = False
     with tempfile.TemporaryDirectory(prefix='crd-wayland-build-') as temp:
         library = Path(temp) / 'portal-monitor.so'
         if prebuilt_so and prebuilt_so.is_file() and not can_compile():
@@ -247,13 +271,23 @@ def install(args):
         else:
             build(library)
 
+        tray_bin = Path(temp) / 'crd-tray'
+        if can_compile_tray():
+            build_tray(tray_bin)
+            has_native_tray = True
+        elif prebuilt_tray and prebuilt_tray.is_file():
+            shutil.copy2(prebuilt_tray, tray_bin)
+            has_native_tray = True
+
         STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
         DEST.mkdir(parents=True, mode=0o700, exist_ok=True)
-        for name in ('launch.py', 'watchdog.py', 'host_manager.py', 'tray.py', 'cli.py', 'portal-monitor.c'):
+        for name in ('launch.py', 'watchdog.py', 'host_manager.py', 'tray.py', 'cli.py', 'portal-monitor.c', 'tray-daemon.c'):
             src = SOURCE / name
             if src.exists():
                 atomic_write(DEST / name, src.read_bytes(), 0o700 if name.endswith('.py') else 0o600)
         atomic_write(DEST / 'portal-monitor.so', library.read_bytes(), 0o700)
+        if has_native_tray:
+            atomic_write(DEST / 'crd-tray', tray_bin.read_bytes(), 0o700)
         install_icons()
         install_cli_shim()
 
@@ -265,7 +299,13 @@ def install(args):
     for unit_name in (UNIT, WATCHDOG_UNIT, WATCHDOG_TIMER, TRAY_UNIT):
         src = SOURCE / unit_name
         if src.exists():
-            atomic_write(CONFIG / 'systemd/user' / unit_name, src.read_bytes(), 0o644)
+            content = src.read_text()
+            if unit_name == TRAY_UNIT and not has_native_tray:
+                content = content.replace(
+                    'ExecStart=%h/.local/lib/crd-wayland-monitor/crd-tray',
+                    'ExecStart=/usr/bin/python3 %h/.local/lib/crd-wayland-monitor/tray.py --tray',
+                )
+            atomic_write(CONFIG / 'systemd/user' / unit_name, content, 0o644)
 
     for app_name in (APP, TRAY_APP):
         src = SOURCE / app_name
@@ -293,7 +333,7 @@ def install(args):
 
     tray_started = False
     if not no_tray and (SOURCE / TRAY_UNIT).exists():
-        if tray_dependencies_available():
+        if has_native_tray or tray_dependencies_available():
             try:
                 userctl('reenable', TRAY_UNIT)
                 userctl('restart', TRAY_UNIT)
@@ -354,6 +394,7 @@ def main():
     parser.add_argument('--force-desktop', action='store_true', help='Skip desktop environment / portal runtime check.')
     parser.add_argument('--skip-host-restart', action='store_true', help='Update files without restarting the running remote host service.')
     parser.add_argument('--prebuilt-so', help='Path to a precompiled portal-monitor.so (used if gcc/headers are unavailable).')
+    parser.add_argument('--prebuilt-tray', help='Path to a precompiled crd-tray binary (used if gcc/libsystemd headers are unavailable).')
     parser.add_argument('--uninstall', action='store_true', help='Disable and remove installed user services and desktop entries.')
     parser.add_argument('--restore-previous', action='store_true', help='Restore previous system CRD service state on uninstall.')
     parser.add_argument('--status', action='store_true', help='Show status of host service, watchdog timer, and tray icon.')

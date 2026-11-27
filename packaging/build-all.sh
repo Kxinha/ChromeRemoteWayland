@@ -18,12 +18,12 @@ CONTAINER_TOOL="${CONTAINER_TOOL:-podman}"
 mkdir -p "$OUT_DIR"
 echo "=== Building ChromeRemoteWayland v${VERSION} in isolated ${CONTAINER_TOOL} containers ==="
 
-# 1. Source tarball from current working tree (clean copy without dist/.git/__pycache__)
+# 1. Source tarball from current working tree
 STAGE_SRC=$(mktemp -d "${TMPDIR:-/tmp}/crd-src-tar.XXXXXX")
 trap 'rm -rf "$STAGE_SRC"' EXIT INT TERM
 mkdir -p "${STAGE_SRC}/ChromeRemoteWayland-${VERSION}"
 tar --exclude='.git' --exclude='dist' --exclude='__pycache__' --exclude='*.pyc' \
-    --exclude='*.so' --exclude='*.o' -cf - -C "$REPO_DIR" . \
+    --exclude='*.so' --exclude='*.o' --exclude='crd-tray' -cf - -C "$REPO_DIR" . \
     | tar -xf - -C "${STAGE_SRC}/ChromeRemoteWayland-${VERSION}"
 tar -czf "${OUT_DIR}/ChromeRemoteWayland-${VERSION}.tar.gz" -C "$STAGE_SRC" "ChromeRemoteWayland-${VERSION}"
 
@@ -37,7 +37,8 @@ echo ">>> [1/4] Arch Linux (.pkg.tar.zst) in archlinux:latest..."
         pacman -Syu --noconfirm --needed base-devel glib2 pipewire python pkgconf desktop-file-utils xdg-desktop-portal-gtk xdg-desktop-portal
         useradd -m builder
         mkdir -p /home/builder/pkg
-        cp /src/packaging/arch/PKGBUILD /src/packaging/arch/chrome-remote-wayland.install /home/builder/pkg/
+        sed 's/^pkgver=.*/pkgver=${VERSION}/' /src/packaging/arch/PKGBUILD > /home/builder/pkg/PKGBUILD
+        cp /src/packaging/arch/chrome-remote-wayland.install /home/builder/pkg/
         cp /out/ChromeRemoteWayland-${VERSION}.tar.gz /home/builder/pkg/
         chown -R builder:builder /home/builder/pkg
         su - builder -c 'cd /home/builder/pkg && makepkg -f --noconfirm'
@@ -48,12 +49,14 @@ echo ">>> [1/4] Arch Linux (.pkg.tar.zst) in archlinux:latest..."
         desktop-file-validate /usr/share/applications/local.crd.WaylandMonitor.desktop
         desktop-file-validate /usr/share/applications/chrome-remote-wayland.desktop
         ldd /usr/lib/chrome-remote-wayland/portal-monitor.so | grep -E 'libgio-2.0|libpipewire-0.3'
+        ldd /usr/lib/chrome-remote-wayland/crd-tray | grep -E 'libgio-2.0|libsystemd'
+        /usr/lib/chrome-remote-wayland/crd-tray --version
         chrome-remote-wayland version
         su - builder -c 'XDG_CURRENT_DESKTOP=GNOME chrome-remote-wayland status --json | python3 -c \"import json,sys; d=json.load(sys.stdin); assert d[\\\"desktop\\\"][\\\"id\\\"]==\\\"gnome\\\" and d[\\\"install_mode\\\"]==\\\"system-pacman\\\"\"'
         echo 'ARCH PACKAGE BUILD + INSTALL + VERIFY: PASSED'
     "
 
-# 3. Debian Bookworm (.deb) + AppImage build + clean apt install + headless GNOME/GTK3 GUI test
+# 3. Debian Bookworm (.deb) + AppImage build + clean apt install + headless C tray & GTK3 GUI smoke tests
 echo ">>> [2/4 & 3/4] Debian/Ubuntu (.deb) + AppImage in debian:bookworm..."
 "$CONTAINER_TOOL" run --rm \
     -v "${OUT_DIR}:/out:Z" \
@@ -63,8 +66,8 @@ echo ">>> [2/4 & 3/4] Debian/Ubuntu (.deb) + AppImage in debian:bookworm..."
         export DEBIAN_FRONTEND=noninteractive
         apt-get update -qq
         apt-get install -y -qq --no-install-recommends \
-            ca-certificates curl gcc libc6-dev pkg-config libglib2.0-dev libpipewire-0.3-dev \
-            python3 python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 \
+            ca-certificates curl gcc libc6-dev pkg-config libglib2.0-dev libpipewire-0.3-dev libsystemd-dev \
+            python3 python3-gi gir1.2-gtk-3.0 \
             squashfs-tools desktop-file-utils xvfb xauth dbus-x11
         WORK=/tmp/build-src
         mkdir -p \"\$WORK\"
@@ -77,19 +80,32 @@ echo ">>> [2/4 & 3/4] Debian/Ubuntu (.deb) + AppImage in debian:bookworm..."
         desktop-file-validate /usr/share/applications/local.crd.WaylandMonitor.desktop
         desktop-file-validate /usr/share/applications/chrome-remote-wayland.desktop
         ldd /usr/lib/chrome-remote-wayland/portal-monitor.so | grep -E 'libgio-2.0|libpipewire-0.3'
+        ldd /usr/lib/chrome-remote-wayland/crd-tray | grep -E 'libgio-2.0|libsystemd'
+        /usr/lib/chrome-remote-wayland/crd-tray --version
         chrome-remote-wayland version
         XDG_CURRENT_DESKTOP=ubuntu:GNOME chrome-remote-wayland status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d[\"desktop\"][\"id\"]==\"gnome\" and d[\"install_mode\"]==\"system-deb\"'
         # Verify AppImage extracts & runs cleanly without FUSE
         \"/out/ChromeRemoteWayland-${VERSION}-x86_64.AppImage\" --appimage-extract-and-run version
         \"/out/ChromeRemoteWayland-${VERSION}-x86_64.AppImage\" --appimage-extract-and-run --help >/dev/null
-        # Headless GTK3 ControlWindow + UpdateDialog smoke test under isolated Xvfb + D-Bus
+        # Headless C crd-tray D-Bus smoke test (verifies StatusNotifierItem + DBusMenu export & clean SIGTERM exit)
+        mkdir -p /run/user/0
+        dbus-run-session -- bash -euo pipefail -c '
+            /usr/lib/chrome-remote-wayland/crd-tray &
+            PID=\$!
+            sleep 0.6
+            kill -0 \$PID
+            kill -TERM \$PID
+            wait \$PID || true
+            echo \"HEADLESS C CRD-TRAY DBUS SMOKE TEST: PASSED\"
+        '
+        # Headless GTK3 ControlWindow + UpdateDialog smoke test under isolated Xvfb (NO AppIndicator needed!)
         xvfb-run -a dbus-run-session -- python3 -c '
 import os, sys
 os.environ[\"XDG_CURRENT_DESKTOP\"] = \"GNOME\"
 sys.path.insert(0, \"/usr/lib/chrome-remote-wayland\")
 import tray, host_manager as hm
 from gi.repository import GLib, Gtk
-app = tray.TrayApp(open_window_on_start=True)
+app = tray.TrayApp(open_window_on_start=True, enable_indicator=False)
 upd = tray.UpdateDialog(snapshot=hm.get_status_snapshot(), initial_info={
     \"current_version\": hm.VERSION, \"latest_version\": \"9.9.9\", \"latest_tag\": \"v9.9.9\",
     \"update_available\": True, \"source\": \"github\", \"install_mode\": \"system-deb\",
@@ -99,7 +115,7 @@ GLib.timeout_add(400, lambda: (upd.destroy(), Gtk.main_quit(), False)[2])
 Gtk.main()
 print(\"HEADLESS GTK3 GNOME WINDOW + UPDATE DIALOG: PASSED\")
 '
-        echo 'DEBIAN .DEB + APPIMAGE BUILD + INSTALL + GUI SMOKE TEST: PASSED'
+        echo 'DEBIAN .DEB + APPIMAGE + C TRAY + GUI SMOKE TEST: PASSED'
     "
 
 # 4. Fedora (.rpm) build + clean dnf install + AppImage cross-distro verify
@@ -109,7 +125,7 @@ echo ">>> [4/4] Fedora/RHEL (.rpm) + AppImage cross-distro test in fedora:latest
     -v "${REPO_DIR}:/src:ro,Z" \
     docker.io/library/fedora:latest \
     bash -euo pipefail -c "
-        dnf install -y -q rpm-build gcc pkgconf-pkg-config glib2-devel pipewire-devel python3 desktop-file-utils
+        dnf install -y -q rpm-build gcc pkgconf-pkg-config glib2-devel pipewire-devel systemd-devel python3 desktop-file-utils
         mkdir -p /root/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
         cp /out/ChromeRemoteWayland-${VERSION}.tar.gz /root/rpmbuild/SOURCES/
         sed 's/^Version:.*/Version:        ${VERSION}/' /src/packaging/rpm/chrome-remote-wayland.spec > /root/rpmbuild/SPECS/chrome-remote-wayland.spec
@@ -121,9 +137,10 @@ echo ">>> [4/4] Fedora/RHEL (.rpm) + AppImage cross-distro test in fedora:latest
         desktop-file-validate /usr/share/applications/local.crd.WaylandMonitor.desktop
         desktop-file-validate /usr/share/applications/chrome-remote-wayland.desktop
         ldd /usr/lib/chrome-remote-wayland/portal-monitor.so | grep -E 'libgio-2.0|libpipewire-0.3'
+        ldd /usr/lib/chrome-remote-wayland/crd-tray | grep -E 'libgio-2.0|libsystemd'
+        /usr/lib/chrome-remote-wayland/crd-tray --version
         chrome-remote-wayland version
         XDG_CURRENT_DESKTOP=GNOME chrome-remote-wayland status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d[\"desktop\"][\"id\"]==\"gnome\" and d[\"install_mode\"]==\"system-rpm\"'
-        # Cross-distro AppImage test on Fedora
         \"/out/ChromeRemoteWayland-${VERSION}-x86_64.AppImage\" --appimage-extract-and-run version
         echo 'FEDORA .RPM + APPIMAGE CROSS-DISTRO VERIFY: PASSED'
     "

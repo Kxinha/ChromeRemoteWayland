@@ -23,12 +23,19 @@ if [ "$SKIP_BUILD" != "1" ]; then
         "${SRC_DIR}/portal-monitor.c" -o "${LIBDIR}/portal-monitor.so" \
         -Wl,--no-as-needed $(pkg-config --cflags --libs gio-unix-2.0 libpipewire-0.3) -ldl
     chmod 0755 "${LIBDIR}/portal-monitor.so"
+
+    # shellcheck disable=SC2046
+    cc -Wall -Wextra -Werror -O2 \
+        "${SRC_DIR}/tray-daemon.c" -o "${LIBDIR}/crd-tray" \
+        $(pkg-config --cflags --libs gio-unix-2.0 libsystemd)
+    chmod 0755 "${LIBDIR}/crd-tray"
 fi
 
 for f in launch.py watchdog.py host_manager.py tray.py cli.py install.py; do
     install -m 0755 "${SRC_DIR}/${f}" "${LIBDIR}/${f}"
 done
 install -m 0644 "${SRC_DIR}/portal-monitor.c" "${LIBDIR}/portal-monitor.c"
+install -m 0644 "${SRC_DIR}/tray-daemon.c" "${LIBDIR}/tray-daemon.c"
 
 for icon in "${SRC_DIR}/icons"/*.svg; do
     install -m 0644 "$icon" "${LIBDIR}/icons/$(basename "$icon")"

@@ -651,9 +651,10 @@ class ControlWindow(Gtk.Window):
         grid = Gtk.Grid(column_spacing=12, row_spacing=6)
         self.sw_host_auto = self._add_switch_row(grid, 0, 'Start Remote Access on Login', self._on_sw_host)
         self.sw_watchdog = self._add_switch_row(grid, 1, 'Self-Healing Watchdog (60s)', self._on_sw_watchdog)
-        self.sw_tray_auto = self._add_switch_row(grid, 2, 'Start Tray Service on Login', self._on_sw_tray)
-        self.sw_notify = self._add_switch_row(grid, 3, 'Notify on Client Connect / Disconnect', self._on_sw_notify)
-        self.sw_updates = self._add_switch_row(grid, 4, 'Check for Updates Automatically', self._on_sw_updates)
+        self.sw_tray_auto = self._add_switch_row(grid, 2, 'Start Tray Icon on Login', self._on_sw_tray)
+        self.sw_audio = self._add_switch_row(grid, 3, 'Auto-Route Audio to Remote Session', self._on_sw_audio)
+        self.sw_notify = self._add_switch_row(grid, 4, 'Notify on Client Connect / Disconnect', self._on_sw_notify)
+        self.sw_updates = self._add_switch_row(grid, 5, 'Check for Updates Automatically', self._on_sw_updates)
         root_box.pack_start(grid, False, False, 4)
 
         root_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
@@ -718,6 +719,14 @@ class ControlWindow(Gtk.Window):
     def _on_sw_tray(self, sw, _pspec):
         if not self._syncing:
             self.controller._run_bg(lambda: hm.set_tray_autostart(sw.get_active()), 'Could not change tray autostart')
+
+    def _on_sw_audio(self, sw, _pspec):
+        if not self._syncing:
+            desired = sw.get_active()
+            self.controller._save_pref('auto_route_audio', desired)
+            if (self.controller._snapshot or {}).get('connected_clients'):
+                fn = hm.route_audio_to_remote if desired else hm.restore_audio_from_remote
+                self.controller._run_bg(fn, 'Could not change remote audio routing')
 
     def _on_sw_notify(self, sw, _pspec):
         if not self._syncing:
@@ -798,6 +807,7 @@ class ControlWindow(Gtk.Window):
             self.sw_host_auto.set_sensitive(has_host)
             self.sw_watchdog.set_active(snap['watchdog_enabled'] or snap['watchdog_active'])
             self.sw_tray_auto.set_active(snap['tray_enabled'])
+            self.sw_audio.set_active(snap.get('auto_route_audio', True))
             self.sw_notify.set_active(snap.get('notify_connections', True))
             self.sw_updates.set_active(snap.get('check_updates', True))
         finally:
@@ -807,7 +817,7 @@ class ControlWindow(Gtk.Window):
 class TrayApp:
     """GTK3 + optional AyatanaAppIndicator3 controller for ChromeRemoteWayland."""
 
-    def __init__(self, open_setup_on_start=False, open_window_on_start=False):
+    def __init__(self, open_setup_on_start=False, open_window_on_start=False, enable_indicator=True):
         self._updating_menu = False
         self._polling = False
         self._snapshot = None
@@ -821,7 +831,7 @@ class TrayApp:
         self._ctrl_window = None
 
         self.indicator = None
-        if AppIndicator3 is not None:
+        if enable_indicator and AppIndicator3 is not None:
             self.indicator = AppIndicator3.Indicator.new(
                 'chrome-remote-wayland',
                 'crd-wayland-unregistered',
@@ -836,10 +846,11 @@ class TrayApp:
 
         self.refresh_async()
         GLib.timeout_add_seconds(5, self._periodic_refresh)
-        GLib.timeout_add_seconds(15, self._initial_update_check)
-        GLib.timeout_add_seconds(hm.UPDATE_CACHE_TTL_S, self._periodic_update_check)
+        if enable_indicator:
+            GLib.timeout_add_seconds(15, self._initial_update_check)
+            GLib.timeout_add_seconds(hm.UPDATE_CACHE_TTL_S, self._periodic_update_check)
 
-        if open_window_on_start or self.indicator is None:
+        if open_window_on_start or (enable_indicator and self.indicator is None):
             GLib.idle_add(self._open_control_window)
         if open_setup_on_start:
             GLib.idle_add(self._open_registration_wizard)
@@ -1382,11 +1393,160 @@ except (ImportError, AttributeError):
     _unix_signal_add = GLib.unix_signal_add
 
 
+def run_oneshot_dialog(mode):
+    """Run a single GTK3 dialog/window on demand (invoked by ultra-light C crd-tray) and exit."""
+    _unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda *_: (Gtk.main_quit(), False)[1])
+    _unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda *_: (Gtk.main_quit(), False)[1])
+
+    if mode == 'window':
+        TrayApp(open_window_on_start=True, enable_indicator=False)
+        Gtk.main()
+        return 0
+    if mode == 'setup':
+        dlg = RegistrationDialog(on_success=None)
+        dlg.connect('destroy', lambda *_: Gtk.main_quit())
+        Gtk.main()
+        return 0
+    if mode == 'check-updates':
+        snap = hm.get_status_snapshot()
+        dlg = UpdateDialog(snapshot=snap, initial_info=None)
+        dlg.connect('destroy', lambda *_: Gtk.main_quit())
+        Gtk.main()
+        return 0
+    if mode == 'logs':
+        dlg = LogViewerDialog()
+        dlg.connect('destroy', lambda *_: Gtk.main_quit())
+        Gtk.main()
+        return 0
+    if mode in ('about', 'remove-reg', 'reset-portal', 'confirm-stop', 'confirm-restart'):
+        app = TrayApp(open_window_on_start=False, enable_indicator=False)
+        app._snapshot = hm.get_status_snapshot()
+        if mode == 'about':
+            app._on_about()
+            return 0
+        if mode == 'remove-reg':
+            host = hm.active_host_info()
+            if not host:
+                return 0
+            portal = hm.detect_desktop()['portal_name']
+            dialog = Gtk.Dialog(title='Remove Machine Registration')
+            dialog.set_border_width(12)
+            box = dialog.get_content_area()
+            box.set_spacing(10)
+            clients = app._snapshot.get('connected_clients', [])
+            active_warn = ''
+            if clients:
+                emails = GLib.markup_escape_text(', '.join(sorted({c['email'] for c in clients})))
+                active_warn = (
+                    f'\n\n<span foreground="#f59e0b"><b>Active remote session: {emails}.</b></span>\n'
+                    'Removing registration will immediately disconnect this remote session.'
+                )
+            lbl = Gtk.Label(xalign=0)
+            lbl.set_line_wrap(True)
+            lbl.set_markup(
+                f"<b>Remove local registration for \"{GLib.markup_escape_text(host['host_name'])}\"?</b>\n\n"
+                'This will stop remote access and delete the local Chrome Remote Desktop host '
+                'configuration files so you can unregister this PC or link it to a different Google account.'
+                + active_warn
+            )
+            box.pack_start(lbl, False, False, 0)
+            clear_tok = Gtk.CheckButton(label=f'Also reset saved {portal} screen-sharing permission (portal token)')
+            box.pack_start(clear_tok, False, False, 0)
+            dialog.add_button('Cancel', Gtk.ResponseType.CANCEL)
+            rm_btn = dialog.add_button('Remove Registration', Gtk.ResponseType.OK)
+            rm_btn.get_style_context().add_class('destructive-action')
+            dialog.show_all()
+            response = dialog.run()
+            wipe_token = clear_tok.get_active()
+            dialog.destroy()
+            if response == Gtk.ResponseType.OK:
+                try:
+                    hm.remove_registration(clear_portal_token=wipe_token)
+                    show_message(
+                        None,
+                        'Machine registration removed',
+                        'Local host credentials were removed and remote access was stopped.',
+                        Gtk.MessageType.INFO,
+                        hm.ACCESS_URL,
+                        'Open Chrome Remote Desktop Web',
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    show_message(None, 'Could not remove registration', str(exc), Gtk.MessageType.ERROR)
+            return 0
+        if mode == 'reset-portal':
+            portal = hm.detect_desktop()['portal_name']
+            clients = app._snapshot.get('connected_clients', [])
+            msg_type = Gtk.MessageType.WARNING if clients else Gtk.MessageType.QUESTION
+            secondary = (
+                f'This clears the saved portal token and restarts the host so {portal} will ask you to choose '
+                'which physical monitor to share.'
+            )
+            if clients:
+                emails = ', '.join(sorted({c['email'] for c in clients}))
+                secondary += f'\n\nWARNING: Active remote session ({emails}) will be disconnected immediately.'
+            dialog = Gtk.MessageDialog(
+                flags=Gtk.DialogFlags.MODAL,
+                message_type=msg_type,
+                buttons=Gtk.ButtonsType.YES_NO,
+                text=f'Reset {portal} screen-sharing permission?',
+            )
+            dialog.format_secondary_text(secondary)
+            response = dialog.run()
+            dialog.destroy()
+            if response == Gtk.ResponseType.YES:
+                try:
+                    hm.reset_portal_permission()
+                except Exception as exc:  # noqa: BLE001
+                    show_message(None, 'Could not reset monitor permission', str(exc), Gtk.MessageType.ERROR)
+            return 0
+        if mode == 'confirm-stop':
+            if app._confirm_if_client_connected('Stop Remote Access'):
+                try:
+                    hm.stop_host()
+                except Exception as exc:  # noqa: BLE001
+                    show_message(None, 'Could not stop remote access', str(exc), Gtk.MessageType.ERROR)
+            return 0
+        if mode == 'confirm-restart':
+            if app._confirm_if_client_connected('Restart Remote Access'):
+                try:
+                    hm.restart_host()
+                except Exception as exc:  # noqa: BLE001
+                    show_message(None, 'Could not restart remote access', str(exc), Gtk.MessageType.ERROR)
+            return 0
+    return 0
+
+
 def main():
-    parser = argparse.ArgumentParser(description='ChromeRemoteWayland system tray & Control Center.')
-    parser.add_argument('--setup', action='store_true', help='Open the Google account registration wizard immediately.')
-    parser.add_argument('--window', action='store_true', help='Open the GTK3 Control Center window immediately.')
+    parser = argparse.ArgumentParser(description='ChromeRemoteWayland GTK3 UI & fallback system tray.')
+    parser.add_argument('--tray', action='store_true', help='Run legacy Python AppIndicator tray daemon.')
+    parser.add_argument('--setup', action='store_true', help='Open the Google account registration wizard.')
+    parser.add_argument('--window', action='store_true', help='Open the GTK3 Control Center window.')
+    parser.add_argument('--check-updates', action='store_true', help='Open the Software Updates dialog.')
+    parser.add_argument('--logs', action='store_true', help='Open the Live Log Viewer dialog.')
+    parser.add_argument('--about', action='store_true', help='Open the About dialog.')
+    parser.add_argument('--remove-reg', action='store_true', help='Open the Remove Registration dialog.')
+    parser.add_argument('--reset-portal', action='store_true', help='Open the Reset Monitor Permission dialog.')
+    parser.add_argument('--confirm-stop', action='store_true', help='Confirm stopping host while a client is connected.')
+    parser.add_argument('--confirm-restart', action='store_true', help='Confirm restarting host while a client is connected.')
     args = parser.parse_args()
+
+    # On-demand one-shot UI modes (used by ultra-light C crd-tray and desktop launcher):
+    # open cleanly without holding the tray daemon lock, freeing 100% RAM on close!
+    oneshot_map = [
+        (args.window, 'window'),
+        (args.setup, 'setup'),
+        (args.check_updates, 'check-updates'),
+        (args.logs, 'logs'),
+        (args.about, 'about'),
+        (args.remove_reg, 'remove-reg'),
+        (args.reset_portal, 'reset-portal'),
+        (args.confirm_stop, 'confirm-stop'),
+        (args.confirm_restart, 'confirm-restart'),
+    ]
+    if not args.tray:
+        for flag, mode in oneshot_map:
+            if flag:
+                return run_oneshot_dialog(mode)
 
     lock = acquire_single_instance_lock()
     if lock is None:

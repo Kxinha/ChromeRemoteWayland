@@ -2,6 +2,32 @@
 
 All notable changes to **ChromeRemoteWayland** are documented here.
 
+## [2.1.0] - 2026-11-27
+
+### Added
+- **Ultra-Light Native C System Tray Daemon (`tray-daemon.c` → `crd-tray`)**:
+  - Replaces the resident Python/GTK3/AppIndicator tray process (~47 MiB RAM, ~1% CPU polling)
+    with a pure C + GLib/GIO + `libsystemd` event-driven daemon (**~3–5 MiB RAM**, **~0.00% idle CPU**).
+  - Speaks `org.kde.StatusNotifierItem`, `com.canonical.dbusmenu`, `org.freedesktop.systemd1`,
+    and `org.freedesktop.Notifications` directly over D-Bus — eliminating `libayatana-appindicator`
+    and `notify-send` runtime dependencies as well as periodic subprocess polling.
+  - Tracks live host/watchdog state via systemd D-Bus `PropertiesChanged`, state files via kernel
+    `inotify` (`GFileMonitor`), and active remote client sessions via `sd_journal` on the active
+    user journal file only (avoiding mmapping rotated historical journals).
+  - Launches GTK3 dialogs and the Control Center strictly on-demand (`tray.py --window/--setup/...`),
+    freeing 100% of Python/GTK3 memory as soon as the window closes.
+  - Added C self-test (`-DSELF_TEST`) to `run_checks.py`.
+- **Automatic PipeWire Remote Audio Routing (`host_manager.py`, `tray-daemon.c`, `tray.py`, `cli.py`)**:
+  - Toggleable **Auto-Route Audio to Remote Session** option (enabled by default).
+  - Automatically switches the default PipeWire/PulseAudio output (and moves active audio streams)
+    to Google CRD's native `crd_audio_sink` when a remote client connects, and automatically
+    restores your previous headset/speakers when the last client disconnects.
+  - Added `chrome-remote-wayland audio [status|connect|disconnect]` CLI subcommand.
+
+### Fixed
+- **GitHub Latest Release Cache Header (`host_manager.py`)**: Send `Accept: */*` when resolving
+  `/releases/latest` redirects so update checks never receive stale edge-cached redirects.
+
 ## [2.0.0] - 2026-11-27
 
 ### Added

@@ -35,6 +35,8 @@ PAUSED_FILE = STATE / 'paused-by-user'
 PREVIOUS_SYS_FILE = STATE / 'previous-system-service.json'
 TRAY_PREFS_FILE = STATE / 'tray-prefs.json'
 UPDATE_CACHE_FILE = STATE / 'update-cache.json'
+AUDIO_STATE_FILE = STATE / 'audio-route-state.json'
+CRD_AUDIO_SINK = 'crd_audio_sink'
 
 HOST_UNIT = 'app-local.crd.WaylandMonitor.service'
 WATCHDOG_UNIT = 'crd-wayland-watchdog.service'
@@ -52,7 +54,7 @@ GITLAB_REPO = 'kxinha/ChromeRemoteWayland'
 GITHUB_URL = f'https://github.com/{GITHUB_REPO}'
 GITLAB_URL = f'https://gitlab.com/{GITLAB_REPO}'
 UPSTREAM_URL = 'https://github.com/Nyvrane/crd-wayland-monitor'
-VERSION = '2.0.0'
+VERSION = '2.1.0'
 
 UPDATE_CACHE_TTL_S = 6 * 3600
 
@@ -460,6 +462,7 @@ def read_tray_prefs():
     defaults = {
         'notify_connections': True,
         'check_updates': True,
+        'auto_route_audio': True,
         'notified_update_version': '',
     }
     try:
@@ -469,6 +472,104 @@ def read_tray_prefs():
     except (OSError, ValueError):
         pass
     return defaults
+
+
+def _pactl(*args, timeout=5):
+    if not shutil.which('pactl'):
+        return None
+    try:
+        return subprocess.run(['pactl', *args], env=user_env(), capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def list_audio_sinks():
+    res = _pactl('list', 'short', 'sinks')
+    if not res or res.returncode != 0:
+        return []
+    sinks = []
+    for line in res.stdout.splitlines():
+        parts = line.split('\t')
+        if len(parts) >= 2:
+            sinks.append(parts[1].strip())
+    return sinks
+
+
+def get_default_audio_sink():
+    res = _pactl('get-default-sink')
+    if not res or res.returncode != 0:
+        return None
+    val = res.stdout.strip()
+    return val or None
+
+
+def move_active_audio_streams(target_sink):
+    res = _pactl('list', 'short', 'sink-inputs')
+    if not res or res.returncode != 0:
+        return 0
+    moved = 0
+    for line in res.stdout.splitlines():
+        parts = line.split('\t')
+        if parts and parts[0].strip().isdigit():
+            r = _pactl('move-sink-input', parts[0].strip(), target_sink)
+            if r and r.returncode == 0:
+                moved += 1
+    return moved
+
+
+def route_audio_to_remote(wait_s=3.0):
+    """Switch PipeWire/PulseAudio default output to crd_audio_sink, remembering previous sink."""
+    if not shutil.which('pactl'):
+        return {'routed': False, 'reason': 'pactl not installed'}
+
+    deadline = time.monotonic() + float(wait_s)
+    sinks = list_audio_sinks()
+    while CRD_AUDIO_SINK not in sinks and time.monotonic() < deadline:
+        time.sleep(0.25)
+        sinks = list_audio_sinks()
+    if CRD_AUDIO_SINK not in sinks:
+        return {'routed': False, 'reason': f'{CRD_AUDIO_SINK} not available'}
+
+    current = get_default_audio_sink()
+    if current and current != CRD_AUDIO_SINK and not AUDIO_STATE_FILE.exists():
+        STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
+        atomic_write(
+            AUDIO_STATE_FILE,
+            json.dumps({'previous_sink': current, 'saved_at': int(time.time())}) + '\n',
+            mode=0o600,
+        )
+
+    res = _pactl('set-default-sink', CRD_AUDIO_SINK)
+    if not res or res.returncode != 0:
+        return {'routed': False, 'reason': 'set-default-sink failed'}
+    moved = move_active_audio_streams(CRD_AUDIO_SINK)
+    return {'routed': True, 'sink': CRD_AUDIO_SINK, 'previous_sink': current, 'moved_streams': moved}
+
+
+def restore_audio_from_remote():
+    """Restore previous physical audio sink after the remote session ends."""
+    if not AUDIO_STATE_FILE.exists():
+        return {'restored': False, 'reason': 'no saved sink'}
+    try:
+        data = json.loads(AUDIO_STATE_FILE.read_text())
+        prev = str(data.get('previous_sink', '')).strip()
+    except (OSError, ValueError):
+        AUDIO_STATE_FILE.unlink(missing_ok=True)
+        return {'restored': False, 'reason': 'invalid state'}
+
+    AUDIO_STATE_FILE.unlink(missing_ok=True)
+    if not prev or prev == CRD_AUDIO_SINK:
+        return {'restored': False, 'reason': 'empty saved sink'}
+    if not shutil.which('pactl'):
+        return {'restored': False, 'reason': 'pactl not installed'}
+    if prev not in list_audio_sinks():
+        return {'restored': False, 'reason': f'saved sink {prev} no longer present'}
+
+    res = _pactl('set-default-sink', prev)
+    if not res or res.returncode != 0:
+        return {'restored': False, 'reason': 'set-default-sink failed'}
+    moved = move_active_audio_streams(prev)
+    return {'restored': True, 'sink': prev, 'moved_streams': moved}
 
 
 def write_tray_prefs(prefs):
@@ -860,6 +961,8 @@ def get_status_snapshot():
         'last_denied': last_denied,
         'notify_connections': bool(prefs.get('notify_connections', True)),
         'check_updates': bool(prefs.get('check_updates', True)),
+        'auto_route_audio': bool(prefs.get('auto_route_audio', True)),
+        'audio_routed': AUDIO_STATE_FILE.exists(),
         'update_info': update_info,
         'has_portal_token': has_token,
         'watchdog_state': wd_state,

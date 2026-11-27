@@ -1,5 +1,6 @@
 *.so
 *.o
+crd-tray
 __pycache__/
 *.pyc
 .pytest_cache/
@@ -17,3 +18,4 @@ previous-system-service.json
 paused-by-user
 tray-prefs.json
 update-cache.json
+audio-route-state.json

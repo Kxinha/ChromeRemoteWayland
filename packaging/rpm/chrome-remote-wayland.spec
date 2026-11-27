@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           chrome-remote-wayland
-Version:        2.0.0
+Version:        2.1.0
 Release:        1%{?dist}
 Summary:        Chrome Remote Desktop on existing KDE Plasma & GNOME Wayland desktops
 License:        MIT
@@ -12,25 +12,27 @@ BuildRequires:  gcc
 BuildRequires:  pkgconf-pkg-config
 BuildRequires:  glib2-devel
 BuildRequires:  pipewire-devel
+BuildRequires:  systemd-devel
 BuildRequires:  python3
 
 Requires:       glib2
 Requires:       pipewire-libs
+Requires:       systemd-libs
 Requires:       python3
 Requires:       systemd
 Requires:       xdg-desktop-portal
 Recommends:     python3-gobject
 Recommends:     gtk3
-Recommends:     libayatana-appindicator-gtk3
-Recommends:     libnotify
+Recommends:     pulseaudio-utils
 
 %description
 Share your existing KDE Plasma Wayland or GNOME Wayland physical desktop
 through Google Chrome Remote Desktop without open ports or separate X11
-sessions. Includes multi-monitor PipeWire deadlock protection, client
-resize-to-fit format relaxation, a 60s self-healing watchdog, live remote
-client presence, built-in update checking, and a native GTK3 tray & Control
-Center.
+sessions. Includes an ultra-light native C tray daemon (~3 MiB RAM, ~0% idle
+CPU), automatic PipeWire remote audio routing, multi-monitor deadlock
+protection, client resize-to-fit format relaxation, a 60s self-healing
+watchdog, live remote client presence, built-in update checking, and an
+on-demand GTK3 Control Center.
 
 Built upon Nyvrane/crd-wayland-monitor (MIT License).
 
@@ -41,6 +43,9 @@ Built upon Nyvrane/crd-wayland-monitor (MIT License).
 cc -Wall -Wextra -Werror -O2 -fPIC -shared \
     portal-monitor.c -o portal-monitor.so \
     -Wl,--no-as-needed $(pkg-config --cflags --libs gio-unix-2.0 libpipewire-0.3) -ldl
+cc -Wall -Wextra -Werror -O2 \
+    tray-daemon.c -o crd-tray \
+    $(pkg-config --cflags --libs gio-unix-2.0 libsystemd)
 
 %check
 python3 run_checks.py
@@ -48,6 +53,7 @@ python3 run_checks.py
 %install
 sh packaging/stage-system-tree.sh "$PWD" "%{buildroot}" 1
 install -Dm755 portal-monitor.so "%{buildroot}/usr/lib/chrome-remote-wayland/portal-monitor.so"
+install -Dm755 crd-tray "%{buildroot}/usr/lib/chrome-remote-wayland/crd-tray"
 
 %post
 if command -v update-desktop-database >/dev/null 2>&1; then
@@ -78,6 +84,6 @@ fi
 /usr/share/icons/hicolor/scalable/apps/crd-wayland-*.svg
 
 %changelog
-* Fri Nov 27 2026 Kxinha <110578985+Kxinha@users.noreply.github.com> - 2.0.0-1
-- Add GNOME Wayland support alongside KDE Plasma Wayland
-- Add GTK3 Control Center window, in-app update checker, and multi-distro packaging
+* Fri Nov 27 2026 Kxinha <110578985+Kxinha@users.noreply.github.com> - 2.1.0-1
+- Replace resident Python/GTK3 tray daemon with ultra-light event-driven C crd-tray
+- Add automatic PipeWire/PulseAudio remote audio routing (crd_audio_sink)

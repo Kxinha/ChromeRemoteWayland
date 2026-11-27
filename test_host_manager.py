@@ -220,15 +220,65 @@ class HostManagerTests(unittest.TestCase):
             with patch.object(hm, 'STATE', state_dir), patch.object(hm, 'TRAY_PREFS_FILE', prefs_file):
                 self.assertEqual(
                     hm.read_tray_prefs(),
-                    {'notify_connections': True, 'check_updates': True, 'notified_update_version': ''},
+                    {
+                        'notify_connections': True,
+                        'check_updates': True,
+                        'auto_route_audio': True,
+                        'notified_update_version': '',
+                    },
                 )
-                hm.write_tray_prefs({'notify_connections': False, 'check_updates': False, 'notified_update_version': '2.0.0'})
+                hm.write_tray_prefs({
+                    'notify_connections': False,
+                    'check_updates': False,
+                    'auto_route_audio': False,
+                    'notified_update_version': '2.1.0',
+                })
                 self.assertTrue(prefs_file.exists())
                 self.assertEqual(prefs_file.stat().st_mode & 0o777, 0o600)
                 self.assertFalse(hm.read_tray_prefs()['notify_connections'])
                 self.assertFalse(hm.read_tray_prefs()['check_updates'])
+                self.assertFalse(hm.read_tray_prefs()['auto_route_audio'])
                 prefs_file.write_text('{corrupt-json')
                 self.assertTrue(hm.read_tray_prefs()['notify_connections'])
+
+    def test_audio_routing_connect_and_restore(self):
+        with tempfile.TemporaryDirectory(prefix='crd-audio-test-') as tmp:
+            state_dir = Path(tmp) / 'state'
+            audio_state = state_dir / 'audio-route-state.json'
+            calls = []
+
+            class FakeProc:
+                def __init__(self, stdout='', rc=0):
+                    self.stdout = stdout
+                    self.returncode = rc
+
+            def fake_pactl(*args, timeout=5):
+                calls.append(args)
+                if args == ('list', 'short', 'sinks'):
+                    return FakeProc('1\talsa_output.headset\tPipeWire\n2\tcrd_audio_sink\tPipeWire\n')
+                if args == ('get-default-sink',):
+                    return FakeProc('alsa_output.headset\n')
+                if args == ('list', 'short', 'sink-inputs'):
+                    return FakeProc('42\t1\t9\tPipeWire\n')
+                return FakeProc('', 0)
+
+            with patch.object(hm, 'STATE', state_dir), \
+                 patch.object(hm, 'AUDIO_STATE_FILE', audio_state), \
+                 patch.object(hm.shutil, 'which', return_value='/usr/bin/pactl'), \
+                 patch.object(hm, '_pactl', side_effect=fake_pactl):
+                res_conn = hm.route_audio_to_remote(wait_s=0.1)
+                self.assertTrue(res_conn['routed'])
+                self.assertEqual(res_conn['moved_streams'], 1)
+                self.assertTrue(audio_state.exists())
+                self.assertIn(('set-default-sink', 'crd_audio_sink'), calls)
+                self.assertIn(('move-sink-input', '42', 'crd_audio_sink'), calls)
+
+                res_disc = hm.restore_audio_from_remote()
+                self.assertTrue(res_disc['restored'])
+                self.assertEqual(res_disc['sink'], 'alsa_output.headset')
+                self.assertFalse(audio_state.exists())
+                self.assertIn(('set-default-sink', 'alsa_output.headset'), calls)
+                self.assertIn(('move-sink-input', '42', 'alsa_output.headset'), calls)
 
 
 if __name__ == '__main__':

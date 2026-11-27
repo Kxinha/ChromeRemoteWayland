@@ -46,14 +46,16 @@ during daily use on Arch Linux + KDE Plasma 6 Wayland with CRD 159+:
 4. **Hardened Boot & Crash Resilience (`app-local.crd.WaylandMonitor.service`, `launch.py`)**
    - Adds `StartLimitIntervalSec=0`, `Restart=always`, explicit KWin/PipeWire/Portal
      ordering, and PipeWire socket readiness polling on login.
-5. **Native System Tray, GNOME Control Center, Live Presence & Built-In Updater (`tray.py`, `host_manager.py`, `cli.py`)**
-   - Live status tray icon (GTK3 + optional AyatanaAppIndicator3) and standalone GTK3
-     Control Center window supporting both **KDE Plasma Wayland** and **GNOME Wayland**.
+5. **Ultra-Light Native C Tray Daemon, On-Demand GTK3 Control Center, Live Presence, Auto-Audio & Built-In Updater (`tray-daemon.c`, `tray.py`, `host_manager.py`, `cli.py`)**
+   - Pure C + GLib/GIO + `libsystemd` event-driven `StatusNotifierItem` + `DBusMenu` daemon
+     (`crd-tray`, ~3–5 MiB RAM, ~0.00% idle CPU) with on-demand GTK3 Control Center window
+     supporting both **KDE Plasma Wayland** and **GNOME Wayland**.
    - Active remote client presence (dedicated connected icon, client email/route/duration,
-     optional connect/disconnect/invalid-PIN desktop notifications, and accidental disconnect
-     warnings), Start/Stop/Restart, Autostart & Watchdog toggles, Monitor Permission Reset,
-     Guided Google Account Registration / Account Switching Wizard, Machine Unregistration,
-     Live Log Viewer, and built-in SHA-256-verified release update checks/installation.
+     automatic PipeWire `crd_audio_sink` audio routing & restore, native D-Bus connect/disconnect/
+     invalid-PIN notifications, and accidental disconnect warnings), Start/Stop/Restart, Autostart
+     & Watchdog toggles, Monitor Permission Reset, Guided Google Account Registration / Account
+     Switching Wizard, Machine Unregistration, Live Log Viewer, and built-in SHA-256-verified
+     release update checks/installation.
 6. **Multi-Distro Packaging & One-Line `curl` Bootstrap (`bootstrap.sh`, `packaging/`)**
    - Native `.pkg.tar.zst` (Arch), `.deb` (Debian/Ubuntu), `.rpm` (Fedora/RHEL/openSUSE),
      and portable `.AppImage` builds verified in isolated Podman containers.

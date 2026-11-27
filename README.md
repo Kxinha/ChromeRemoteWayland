@@ -1,6 +1,6 @@
 # ChromeRemoteWayland
 
-Share your **existing KDE Plasma Wayland or GNOME Wayland desktop** through **Google Chrome Remote Desktop** — without RDP, without open ports, without separate virtual X11 sessions, and with full **multi-monitor deadlock protection**, **PipeWire resize protection**, a **self-healing watchdog**, **live remote client presence**, **built-in software updates**, and a **native GTK3 System Tray & Control Center**.
+Share your **existing KDE Plasma Wayland or GNOME Wayland desktop** through **Google Chrome Remote Desktop** — without RDP, without open ports, without separate virtual X11 sessions, and with full **multi-monitor deadlock protection**, **PipeWire resize protection**, **automatic PipeWire remote audio routing**, a **self-healing watchdog**, **live remote client presence**, **built-in software updates**, and an **ultra-light native C tray daemon (`~3–5 MiB RAM`, `0.00% idle CPU`)** with an on-demand GTK3 Control Center.
 
 > **Attribution:** This project builds upon the MIT-licensed
 > [Nyvrane/crd-wayland-monitor](https://github.com/Nyvrane/crd-wayland-monitor)
@@ -40,7 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/boo
 curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | sh -s -- --no-tray
 
 # Pin a specific release version
-curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | CRD_VERSION=v2.0.0 sh
+curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | CRD_VERSION=v2.1.0 sh
 
 # Uninstall user services (and optionally restore the legacy X11 service)
 curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | sh -s -- --uninstall --restore-previous
@@ -57,30 +57,30 @@ Prebuilt packages for every release are published on both **[GitHub Releases](ht
 ### Arch Linux / CachyOS / EndeavourOS / Manjaro (`.pkg.tar.zst` / pacman)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.0.0/ChromeRemoteWayland-2.0.0-1-x86_64.pkg.tar.zst
-sudo pacman -U ChromeRemoteWayland-2.0.0-1-x86_64.pkg.tar.zst
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.1.0/ChromeRemoteWayland-2.1.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ChromeRemoteWayland-2.1.0-1-x86_64.pkg.tar.zst
 ```
 
 ### Debian / Ubuntu / Linux Mint / Pop!_OS (`.deb`)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.0.0/ChromeRemoteWayland_2.0.0_amd64.deb
-sudo apt install ./ChromeRemoteWayland_2.0.0_amd64.deb
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.1.0/ChromeRemoteWayland_2.1.0_amd64.deb
+sudo apt install ./ChromeRemoteWayland_2.1.0_amd64.deb
 ```
 
 ### Fedora / RHEL / Rocky / AlmaLinux / openSUSE (`.rpm`)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.0.0/ChromeRemoteWayland-2.0.0-1.x86_64.rpm
-sudo dnf install ./ChromeRemoteWayland-2.0.0-1.x86_64.rpm
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.1.0/ChromeRemoteWayland-2.1.0-1.x86_64.rpm
+sudo dnf install ./ChromeRemoteWayland-2.1.0-1.x86_64.rpm
 ```
 
 ### Portable AppImage (Universal Linux x86_64)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.0.0/ChromeRemoteWayland-2.0.0-x86_64.AppImage
-chmod +x ChromeRemoteWayland-2.0.0-x86_64.AppImage
-./ChromeRemoteWayland-2.0.0-x86_64.AppImage
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.1.0/ChromeRemoteWayland-2.1.0-x86_64.AppImage
+chmod +x ChromeRemoteWayland-2.1.0-x86_64.AppImage
+./ChromeRemoteWayland-2.1.0-x86_64.AppImage
 ```
 
 After installing a system package (`.pkg.tar.zst` / `.deb` / `.rpm`), run as your normal desktop user (**not** root):
@@ -121,10 +121,14 @@ Stock Google Chrome Remote Desktop on Linux either spawns a separate virtual X11
 
 ## Features
 
-- **Native System Tray Icon & Standalone GTK3 Control Center (`tray.py`, `chrome-remote-wayland window`)**
-  - Dynamic status icon & hover tooltip: **Blue** (Remote client connected / In Use), **Green** (Online & ready), **Amber** (Starting / awaiting screen-share approval / recovering), **Red** (Stopped / error), **Grey** (Not registered).
+- **Ultra-Light Native C System Tray Daemon (`crd-tray`, `tray-daemon.c`)**
+  - Written in pure C + GLib/GIO + `libsystemd` — **zero resident Python, zero resident GTK3, zero polling loops** (`~3–5 MiB RAM`, **`0.00% idle CPU`**).
+  - Speaks `org.kde.StatusNotifierItem`, `com.canonical.dbusmenu`, `org.freedesktop.systemd1`, and `org.freedesktop.Notifications` directly over D-Bus; reacts in real time via systemd D-Bus signals, kernel `inotify`, and active user `sd_journal` watching (without mmapping rotated historical journals).
+  - Interactive GTK3 windows (Control Center, Google Account Wizard, Software Updates, Log Viewer) launch strictly **on-demand** when clicked and free 100% of their RAM upon closing.
+  - Dynamic status icon & rich hover tooltip: **Blue** (Remote client connected / In Use), **Green** (Online & ready), **Amber** (Starting / awaiting screen-share approval / recovering), **Red** (Stopped / error), **Grey** (Not registered).
   - **Live Remote Session Presence**: Shows who is currently connected (Google account email), connection route (`direct` / `stun` / `relay`), and session duration right inside the tray menu, tooltip, and Control Center.
-  - **Optional Desktop Notifications**: Toggleable desktop alerts (`notify-send`) whenever a remote client connects, disconnects, or fails PIN authentication (`Access denied`).
+  - **Automatic PipeWire Remote Audio Routing (`Auto-Route Audio to Remote Session`)**: Automatically switches audio output (including active playing streams) to Google CRD's native PipeWire sink (`crd_audio_sink`) when a remote client connects, and automatically restores your previous headset/speakers when the remote session ends.
+  - **Optional Desktop Notifications**: Native D-Bus alerts whenever a remote client connects, disconnects, or fails PIN authentication (`Access denied`).
   - **Accidental Disconnect Protection**: Warns for confirmation before stopping, restarting, removing registration, or resetting monitor permissions while a remote client is connected.
   - **Built-In Software Updates**:
     - Automatically checks GitHub/GitLab for new releases (toggleable) and adds a **Check for Updates...** dialog.
@@ -154,10 +158,10 @@ Stock Google Chrome Remote Desktop on Linux either spawns a separate virtual X11
   - **Debian / Ubuntu:** Official Google `.deb` (`https://dl.google.com/linux/direct/chrome-remote-desktop_current_amd64.deb`)
   - **Fedora / openSUSE:** Distribution / Google CRD host package
 - Dependencies (only needed when installing from source / `curl` — native packages pull core dependencies automatically):
-  - **Arch:** `sudo pacman -S --needed base-devel glib2 pipewire python pkgconf python-gobject gtk3 libayatana-appindicator libnotify`
-  - **Debian / Ubuntu:** `sudo apt install -y build-essential pkg-config libglib2.0-dev libpipewire-0.3-dev python3 python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 libnotify-bin`
-  - **Fedora:** `sudo dnf install -y gcc pkgconf-pkg-config glib2-devel pipewire-devel python3 python3-gobject gtk3 libayatana-appindicator-gtk3 libnotify`
-  - **openSUSE:** `sudo zypper install -y gcc pkg-config glib2-devel pipewire-devel python3 python3-gobject gtk3 typelib-1_0-AyatanaAppIndicator3-0_1 libnotify-tools`
+  - **Arch:** `sudo pacman -S --needed base-devel glib2 pipewire python pkgconf python-gobject gtk3`
+  - **Debian / Ubuntu:** `sudo apt install -y build-essential pkg-config libglib2.0-dev libpipewire-0.3-dev libsystemd-dev python3 python3-gi gir1.2-gtk-3.0 pulseaudio-utils`
+  - **Fedora:** `sudo dnf install -y gcc pkgconf-pkg-config glib2-devel pipewire-devel systemd-devel python3 python3-gobject gtk3 pulseaudio-utils`
+  - **openSUSE:** `sudo zypper install -y gcc pkg-config glib2-devel pipewire-devel systemd-devel python3 python3-gobject gtk3 pulseaudio-utils`
 
 ---
 
@@ -168,6 +172,7 @@ Stock Google Chrome Remote Desktop on Linux either spawns a separate virtual X11
 chrome-remote-wayland window         # Open GTK3 Control Center (great on GNOME & KDE)
 chrome-remote-wayland setup          # Open Google Account registration wizard
 chrome-remote-wayland status         # Print live host, client, desktop & watchdog status (--json supported)
+chrome-remote-wayland audio          # Check/route/restore remote PipeWire audio (audio status|connect|disconnect)
 chrome-remote-wayland start|stop|restart
 chrome-remote-wayland enable|disable # Toggle autostart for host, watchdog & tray
 chrome-remote-wayland check-update   # Check GitHub/GitLab for newer releases
