@@ -9,6 +9,57 @@ Share your **existing KDE Plasma Wayland desktop** through **Google Chrome Remot
 
 ---
 
+## Quick Install (`curl`)
+
+Run as your **normal desktop user** inside KDE Plasma Wayland (**never with `sudo`**):
+
+### 1. Install build & tray dependencies (Arch Linux)
+
+```sh
+sudo pacman -S --needed base-devel glib2 pipewire python pkgconf python-gobject gtk3 libayatana-appindicator libnotify
+```
+
+*(You also need the `chrome-remote-desktop` host package from the AUR, e.g. `yay -S chrome-remote-desktop`. Google binaries are not bundled.)*
+
+### 2. Install ChromeRemoteWayland with one command
+
+**From GitHub:**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | sh
+```
+
+**From GitLab (mirror):**
+
+```sh
+curl -fsSL https://gitlab.com/kxinha/ChromeRemoteWayland/-/raw/main/bootstrap.sh | CRD_SOURCE=gitlab sh
+```
+
+`bootstrap.sh` downloads the latest release tarball, verifies its **SHA-256 checksum**, compiles `portal-monitor.so`, and sets up the Wayland host, self-healing watchdog, and system tray icon.
+- **Already registered with Google?** Upgrades in-place while preserving your registration and saved KDE screen-sharing permission.
+- **First-time setup (not registered yet)?** Automatically opens the guided **Register / Switch Google Account** wizard from the tray icon.
+
+<details>
+<summary>Optional <code>curl</code> flags &amp; inspecting the script first</summary>
+
+```sh
+# Inspect the bootstrap script before running
+curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | less
+
+# Install without the system tray icon
+curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | sh -s -- --no-tray
+
+# Pin a specific release version
+curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | CRD_VERSION=v1.1.0 sh
+
+# Uninstall user services (and optionally restore the legacy X11 service)
+curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | sh -s -- --uninstall --restore-previous
+```
+
+</details>
+
+---
+
 ## Why ChromeRemoteWayland?
 
 Stock Google Chrome Remote Desktop on Linux either spawns a separate virtual X11 desktop or assumes a virtual Wayland monitor. Even with a basic portal helper, real-world daily use on KDE Plasma Wayland (tested on **Arch Linux + KDE Plasma 6.8 + Chrome Remote Desktop 159.0.8154.7**) hits several show-stopping bugs:
