@@ -2,6 +2,37 @@
 
 All notable changes to **ChromeRemoteWayland** are documented here.
 
+## [2.0.0] - 2026-11-27
+
+### Added
+- **GNOME Wayland Support**:
+  - Full support for **GNOME Wayland** (`xdg-desktop-portal-gnome` + Mutter) alongside
+    **KDE Plasma Wayland** (`xdg-desktop-portal-kde` + KWin).
+  - `launch.py` now dynamically preserves `XDG_CURRENT_DESKTOP` instead of hardcoding `KDE`.
+  - `portal-monitor.c` strips stray `persist_mode`/`restore_token` from `ScreenCast.SelectSources`
+    to strictly comply with `xdg-desktop-portal-gnome` combined-session rules.
+  - PipeWire active display detection in `host_manager.py` recognizes both KWin
+    (`kwin-screencast-*`) and GNOME Mutter (`meta-screen-cast-src`) streams.
+  - Systemd user units now target `graphical-session.target` with both KDE and GNOME ordering.
+- **Native GTK3 Control Center Window (`tray.py --window`)**:
+  - Works seamlessly on stock GNOME Wayland even without the AppIndicator Shell extension,
+    as well as on KDE Plasma.
+  - Graceful fallback when `AyatanaAppIndicator3` is absent, plus a helpful GNOME extension tip.
+- **Built-In Software Update Checker & Safe In-App Updater (`host_manager.py`, `tray.py`, `cli.py`)**:
+  - Automatic (6h cached, toggleable) and on-demand release checks via GitHub with GitLab fallback.
+  - One-click SHA-256-verified in-place updates for user/`curl`/AppImage installs — defaulting to
+    keeping the active remote host running whenever a remote client is connected so your session
+    is never dropped.
+  - Package-manager-aware instructions & download links for `.pkg.tar.zst`, `.deb`, and `.rpm` installs.
+- **Native Multi-Distro Packaging & Reproducible Container Builds (`packaging/`)**:
+  - **Arch Linux** (`.pkg.tar.zst` / `PKGBUILD`)
+  - **Debian / Ubuntu** (`.deb`)
+  - **Fedora / RHEL / openSUSE** (`.rpm` / `.spec`)
+  - **Universal Linux Portable AppImage** (`.AppImage`)
+  - **One-line `curl` installer (`bootstrap.sh`)** with automatic SHA-256 verification and GitHub/GitLab support.
+  - **`chrome-remote-wayland` CLI (`cli.py`)** for status, service control, logs, GUI launch, and updates.
+  - Isolated rootless Podman multi-distro build & verification script (`packaging/build-all.sh`).
+
 ## [1.1.0] - 2026-11-27
 
 ### Added

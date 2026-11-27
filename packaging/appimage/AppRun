@@ -1,0 +1,43 @@
+#!/bin/sh
+# Portable AppImage entrypoint for ChromeRemoteWayland.
+set -eu
+
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+LIB="${HERE}/usr/lib/chrome-remote-wayland"
+
+case "${1:-}" in
+    --help|-h|help)
+        cat <<'EOF'
+ChromeRemoteWayland AppImage (KDE Plasma & GNOME Wayland)
+
+Usage:
+  ChromeRemoteWayland.AppImage                 Install/update user services if needed and open Control Center
+  ChromeRemoteWayland.AppImage --install       Install/update user helper, systemd units, watchdog, and tray
+  ChromeRemoteWayland.AppImage --uninstall     Uninstall user services and desktop entries
+  ChromeRemoteWayland.AppImage window|tray|setup|status|start|stop|restart|enable|disable|check-update|logs|version
+EOF
+        exit 0
+        ;;
+    --version|-V|version)
+        exec /usr/bin/python3 "${LIB}/cli.py" version
+        ;;
+    --install)
+        shift
+        exec /usr/bin/python3 "${LIB}/install.py" --allow-unregistered --prebuilt-so "${LIB}/portal-monitor.so" "$@"
+        ;;
+    --uninstall)
+        shift
+        exec /usr/bin/python3 "${LIB}/install.py" --uninstall "$@"
+        ;;
+    window|tray|setup|status|start|stop|restart|enable|disable|check-update|update|logs)
+        exec /usr/bin/python3 "${LIB}/cli.py" "$@"
+        ;;
+esac
+
+# Default launch: ensure user systemd units & portal helper are installed locally
+# (systemd units cannot point into a temporary FUSE mount), then open Control Center.
+UNIT_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/app-local.crd.WaylandMonitor.service"
+if [ ! -f "$UNIT_FILE" ]; then
+    /usr/bin/python3 "${LIB}/install.py" --allow-unregistered --prebuilt-so "${LIB}/portal-monitor.so" "$@"
+fi
+exec /usr/bin/python3 "${LIB}/cli.py" window

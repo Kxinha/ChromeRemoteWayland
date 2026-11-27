@@ -1,6 +1,9 @@
 #!/usr/bin/python3
 """Start the registered Google Chrome Remote Desktop host on the existing Wayland desktop.
 
+Supports both KDE Plasma Wayland and GNOME Wayland, whether installed per-user
+(~/.local/lib/crd-wayland-monitor) or system-wide (/usr/lib/chrome-remote-wayland).
+
 Originally based on Nyvrane/crd-wayland-monitor (MIT License).
 """
 import json
@@ -13,7 +16,9 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parent
-STATE = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state'))) / 'crd-wayland-monitor'
+HOME = Path.home()
+USER_DEST = HOME / '.local/lib/crd-wayland-monitor'
+STATE = Path(os.environ.get('XDG_STATE_HOME', str(HOME / '.local/state'))) / 'crd-wayland-monitor'
 RUNTIME = Path('/run/user') / str(os.getuid())
 PAUSED_FILE = STATE / 'paused-by-user'
 HOST_BINARY = '/opt/google/chrome-remote-desktop/chrome-remote-desktop-host'
@@ -31,17 +36,40 @@ def available(path):
         return False
 
 
+def find_settings_path():
+    for candidate in (STATE / 'settings.json', ROOT / 'settings.json', USER_DEST / 'settings.json'):
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def detect_current_desktop(systemd_env):
+    for raw in (systemd_env.get('XDG_CURRENT_DESKTOP'), os.environ.get('XDG_CURRENT_DESKTOP')):
+        if raw:
+            cleaned = raw.strip("'\" ")
+            if cleaned:
+                return cleaned
+    if systemd_env.get('GNOME_DESKTOP_SESSION_ID') or os.environ.get('GNOME_DESKTOP_SESSION_ID'):
+        return 'GNOME'
+    if systemd_env.get('KDE_FULL_SESSION') or os.environ.get('KDE_FULL_SESSION'):
+        return 'KDE'
+    return 'KDE'
+
+
 def main():
-    settings_path = ROOT / 'settings.json'
-    if not settings_path.exists():
-        sys.exit('No host settings found. Register this machine via the ChromeRemoteWayland tray or run install.sh.')
+    settings_path = find_settings_path()
+    if not settings_path:
+        sys.exit(
+            'No host settings found. Register this machine via ChromeRemoteWayland '
+            'or run install.sh.'
+        )
     settings = json.loads(settings_path.read_text())
     config = Path(settings['host_config'])
     if not config.exists():
-        sys.exit('Registered host config was removed. Re-register this machine via the tray icon.')
+        sys.exit('Registered host config was removed. Re-register this machine via ChromeRemoteWayland.')
     data = json.loads(config.read_text())
     if data.get('host_id') != settings['host_id']:
-        sys.exit('Host registration changed. Run the installer or tray wizard again.')
+        sys.exit('Host registration changed. Re-run setup via ChromeRemoteWayland.')
 
     environment = os.environ.copy()
     environment.update(
@@ -49,15 +77,16 @@ def main():
         DBUS_SESSION_BUS_ADDRESS='unix:path=' + str(RUNTIME / 'bus'),
     )
     display = None
+    systemd_values = {}
     for _ in range(30):
         result = subprocess.run(
             ['systemctl', '--user', 'show-environment'],
             env=environment, capture_output=True, text=True,
         )
-        values = dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
+        systemd_values = dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
         candidates = []
-        if values.get('WAYLAND_DISPLAY'):
-            candidates.append(RUNTIME / values['WAYLAND_DISPLAY'].strip("'\""))
+        if systemd_values.get('WAYLAND_DISPLAY'):
+            candidates.append(RUNTIME / systemd_values['WAYLAND_DISPLAY'].strip("'\""))
         candidates.extend(sorted(RUNTIME.glob('wayland-*')))
         display = next((p for p in candidates if available(p)), None)
         if display:
@@ -75,10 +104,11 @@ def main():
     STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
     PAUSED_FILE.unlink(missing_ok=True)
 
+    desktop = detect_current_desktop(systemd_values)
     environment.update(
         WAYLAND_DISPLAY=display.name,
         XDG_SESSION_TYPE='wayland',
-        XDG_CURRENT_DESKTOP='KDE',
+        XDG_CURRENT_DESKTOP=desktop,
         LD_PRELOAD=str(ROOT / 'portal-monitor.so'),
         CRD_MONITOR_TOKEN_FILE=str(STATE / 'portal-token'),
     )
@@ -88,7 +118,10 @@ def main():
     ):
         environment.pop(name, None)
 
-    print('Starting registered host on the existing local Wayland desktop ' + display.name, flush=True)
+    print(
+        f'Starting registered host on existing {desktop} Wayland desktop ({display.name})',
+        flush=True,
+    )
     os.execve(HOST_BINARY, [HOST_BINARY, '--host-config=' + str(config), '--enable-wayland'], environment)
 
 

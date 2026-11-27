@@ -21,6 +21,7 @@ class InstallerTests(unittest.TestCase):
         for name, value in {
             'HOME': home,
             'DEST': home / '.local/lib/crd-wayland-monitor',
+            'BIN_DIR': home / '.local/bin',
             'STATE': home / '.local/state/crd-wayland-monitor',
             'CONFIG': home / '.config',
             'DATA': home / '.local/share',
@@ -35,6 +36,9 @@ class InstallerTests(unittest.TestCase):
             restore_previous=False,
             no_tray=True,
             allow_unregistered=False,
+            force_desktop=False,
+            skip_host_restart=False,
+            prebuilt_so=None,
         )
 
     def registration(self, suffix=''):
@@ -70,16 +74,39 @@ class InstallerTests(unittest.TestCase):
              patch.object(installer, 'tray_dependencies_available', return_value=True), \
              patch.object(installer, 'userctl') as ctl, \
              patch.object(installer, 'run'), \
+             patch.object(installer.subprocess, 'run'), \
              patch.object(installer.subprocess, 'Popen') as popen:
             installer.install(self.args)
 
-        self.assertFalse((installer.DEST / 'settings.json').exists())
+        self.assertFalse((installer.STATE / 'settings.json').exists())
         self.assertTrue((installer.DEST / 'tray.py').is_file())
         self.assertTrue((installer.DEST / 'host_manager.py').is_file())
+        self.assertTrue((installer.DEST / 'cli.py').is_file())
+        self.assertTrue((installer.BIN_DIR / 'chrome-remote-wayland').is_file())
         self.assertTrue((installer.CONFIG / 'systemd/user' / installer.TRAY_UNIT).is_file())
-        self.assertIn(unittest.mock.call('enable', installer.TRAY_UNIT), ctl.call_args_list)
+        self.assertIn(unittest.mock.call('reenable', installer.TRAY_UNIT), ctl.call_args_list)
         self.assertNotIn(unittest.mock.call('restart', installer.UNIT), ctl.call_args_list)
         popen.assert_called_once()
+
+    def test_skip_host_restart_updates_files_and_tray_without_restarting_host(self):
+        self.registration()
+        self.args.skip_host_restart = True
+        self.args.no_tray = False
+
+        def fake_build(output):
+            output.write_bytes(b'test-library-v2')
+
+        with patch.object(installer, 'verify_requirements'), \
+             patch.object(installer, 'build', side_effect=fake_build), \
+             patch.object(installer, 'tray_dependencies_available', return_value=True), \
+             patch.object(installer, 'stop_previous_system_host'), \
+             patch.object(installer, 'userctl') as ctl, \
+             patch.object(installer.subprocess, 'run'):
+            installer.install(self.args)
+
+        self.assertNotIn(unittest.mock.call('restart', installer.UNIT), ctl.call_args_list)
+        self.assertIn(unittest.mock.call('restart', installer.TRAY_UNIT), ctl.call_args_list)
+        self.assertTrue((installer.STATE / 'settings.json').is_file())
 
     def test_explicit_registration_and_no_credentials_copied(self):
         path = self.registration()
@@ -94,20 +121,21 @@ class InstallerTests(unittest.TestCase):
              patch.object(installer, 'userctl') as ctl, \
              patch.object(installer, 'stop_previous_system_host'), \
              patch.object(installer, 'run'), \
+             patch.object(installer.subprocess, 'run'), \
              patch.object(installer.time, 'sleep'):
             installer.install(self.args)
             installer.install(self.args)
 
-        settings = (installer.DEST / 'settings.json').read_text()
+        settings = (installer.STATE / 'settings.json').read_text()
         self.assertNotIn('PRIVATE', settings)
         self.assertNotIn('TOKEN', settings)
         self.assertEqual(json.loads(settings)['host_id'], 'fake-host')
-        self.assertEqual((installer.DEST / 'settings.json').stat().st_mode & 0o777, 0o600)
+        self.assertEqual((installer.STATE / 'settings.json').stat().st_mode & 0o777, 0o600)
         self.assertTrue((installer.DATA / 'applications' / installer.APP).is_file())
         self.assertTrue((installer.CONFIG / 'systemd/user' / installer.UNIT).is_file())
         self.assertTrue((installer.CONFIG / 'systemd/user' / installer.WATCHDOG_TIMER).is_file())
         self.assertIn(unittest.mock.call('restart', installer.UNIT), ctl.call_args_list)
-        self.assertIn(unittest.mock.call('enable', '--now', installer.WATCHDOG_TIMER), ctl.call_args_list)
+        self.assertIn(unittest.mock.call('start', installer.WATCHDOG_TIMER), ctl.call_args_list)
 
     def test_build_failure_leaves_old_services_untouched(self):
         self.registration()

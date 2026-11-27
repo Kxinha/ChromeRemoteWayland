@@ -165,7 +165,13 @@ static GVariant *transform(GDBusConnection *connection, const char *destination,
             g_message("crd-monitor: restoring saved portal permission");
         } else g_message("crd-monitor: requesting initial persistent portal permission");
     } else {
-        /* Physical monitor only: no virtual monitor and no separate session. */
+        /* Physical monitor only: no virtual monitor and no separate session.
+         * Per XDG Desktop Portal spec (strictly enforced by xdg-desktop-portal-gnome),
+         * combined RemoteDesktop+ScreenCast sessions must only pass persist_mode and
+         * restore_token on RemoteDesktop.SelectDevices, never on ScreenCast.SelectSources.
+         */
+        g_variant_dict_remove(&dict, "persist_mode");
+        g_variant_dict_remove(&dict, "restore_token");
         g_variant_dict_insert(&dict, "types", "u", 1u);
         char *token = read_token();
         if (token) {
@@ -339,11 +345,15 @@ int main(void) {
     g_variant_builder_init(&b, G_VARIANT_TYPE_VARDICT);
     g_variant_builder_add(&b, "{sv}", "types", g_variant_new_uint32(4));
     g_variant_builder_add(&b, "{sv}", "cursor_mode", g_variant_new_uint32(4));
+    g_variant_builder_add(&b, "{sv}", "persist_mode", g_variant_new_uint32(2));
+    g_variant_builder_add(&b, "{sv}", "restore_token", g_variant_new_string("should-be-stripped"));
     GVariant *p = g_variant_ref_sink(g_variant_new("(oa{sv})", "/session/test", &b));
     GVariant *r = request("SelectSources", sc, p);
     GVariant *o = g_variant_get_child_value(r, 1); guint v = 0;
     g_assert(g_variant_lookup(o,"types","u",&v)); g_assert_cmpuint(v,==,1);
     g_assert(g_variant_lookup(o,"cursor_mode","u",&v)); g_assert_cmpuint(v,==,4);
+    g_assert_false(g_variant_lookup(o, "persist_mode", "u", &v));
+    g_assert_false(g_variant_lookup(o, "restore_token", "&s", NULL));
     g_variant_unref(o); g_variant_unref(r);
     g_assert_null(request("SelectDevices", "unrelated.interface", p));
     GVariant *bad = g_variant_ref_sink(g_variant_new("(s)", "invalid"));

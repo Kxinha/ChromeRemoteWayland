@@ -1,6 +1,6 @@
 [Unit]
 Description=ChromeRemoteWayland System Tray Controller
-After=graphical-session.target plasma-plasmashell.service
+After=graphical-session.target plasma-plasmashell.service org.gnome.Shell@wayland.service
 PartOf=graphical-session.target
 StartLimitIntervalSec=0
 
@@ -11,4 +11,4 @@ Restart=on-failure
 RestartSec=5
 
 [Install]
-WantedBy=plasma-workspace.target
+WantedBy=graphical-session.target

@@ -1,0 +1,43 @@
+# Maintainer: Kxinha <110578985+Kxinha@users.noreply.github.com>
+# Upstream foundation: Nyvrane/crd-wayland-monitor (MIT License)
+
+pkgname=chrome-remote-wayland
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="Share your existing KDE Plasma or GNOME Wayland desktop via Google Chrome Remote Desktop with tray controls, self-healing watchdog, and PipeWire guards"
+arch=('x86_64')
+url="https://github.com/Kxinha/ChromeRemoteWayland"
+license=('MIT')
+options=('!debug')
+depends=('glib2' 'pipewire' 'python' 'systemd' 'xdg-desktop-portal')
+makedepends=('gcc' 'pkgconf')
+optdepends=(
+    'chrome-remote-desktop: Google Chrome Remote Desktop host (AUR, required for remote access)'
+    'python-gobject: System tray and GTK3 Control Center'
+    'gtk3: System tray and GTK3 Control Center'
+    'libayatana-appindicator: System tray icon support'
+    'libnotify: Desktop notifications on client connect/disconnect'
+    'xdg-desktop-portal-kde: KDE Plasma Wayland portal backend'
+    'xdg-desktop-portal-gnome: GNOME Wayland portal backend'
+)
+install=chrome-remote-wayland.install
+source=("ChromeRemoteWayland-${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "${srcdir}/ChromeRemoteWayland-${pkgver}"
+    cc -Wall -Wextra -Werror -O2 -fPIC -shared \
+        portal-monitor.c -o portal-monitor.so \
+        -Wl,--no-as-needed $(pkg-config --cflags --libs gio-unix-2.0 libpipewire-0.3) -ldl
+}
+
+check() {
+    cd "${srcdir}/ChromeRemoteWayland-${pkgver}"
+    python3 run_checks.py
+}
+
+package() {
+    cd "${srcdir}/ChromeRemoteWayland-${pkgver}"
+    sh packaging/stage-system-tree.sh "$PWD" "$pkgdir" 1
+    install -Dm755 portal-monitor.so "${pkgdir}/usr/lib/chrome-remote-wayland/portal-monitor.so"
+}

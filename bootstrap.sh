@@ -1,11 +1,11 @@
 #!/bin/sh
-# One-line installer for ChromeRemoteWayland (Arch Linux + KDE Plasma Wayland).
+# One-line installer for ChromeRemoteWayland (KDE Plasma & GNOME Wayland).
 # Inspect this script before running:
 #   curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh
 #
 # Environment variables (optional):
 #   CRD_SOURCE=github|gitlab   Download source (default: github)
-#   CRD_VERSION=v1.1.0         Pin a specific release tag (default: latest release)
+#   CRD_VERSION=v2.0.0         Pin a specific release tag (default: latest release)
 #   CRD_DRY_RUN=1              Download, verify checksum, extract, and exit without installing
 set -eu
 
@@ -48,7 +48,7 @@ fi
 
 case "$VERSION" in
     v[0-9]*) ;;
-    *) die "Could not resolve a valid release tag (got: '$VERSION'). Try setting CRD_VERSION=v1.1.0." ;;
+    *) die "Could not resolve a valid release tag (got: '$VERSION'). Try setting CRD_VERSION=v2.0.0." ;;
 esac
 
 VER_NUM="${VERSION#v}"

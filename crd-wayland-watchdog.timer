@@ -9,4 +9,4 @@ AccuracySec=5s
 Unit=crd-wayland-watchdog.service
 
 [Install]
-WantedBy=plasma-workspace.target
+WantedBy=graphical-session.target

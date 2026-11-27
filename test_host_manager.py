@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -56,6 +57,82 @@ class HostManagerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             hm.validate_registration_inputs('arch', '123456', '654321')
 
+    def test_detect_desktop_kde_and_gnome(self):
+        self.assertEqual(hm.detect_desktop({'XDG_CURRENT_DESKTOP': 'KDE', 'XDG_SESSION_TYPE': 'wayland'})['id'], 'kde')
+        gnome = hm.detect_desktop({'XDG_CURRENT_DESKTOP': 'ubuntu:GNOME', 'XDG_SESSION_TYPE': 'wayland'})
+        self.assertEqual(gnome['id'], 'gnome')
+        self.assertEqual(gnome['portal_name'], 'GNOME')
+        self.assertEqual(hm.detect_desktop({'XDG_CURRENT_DESKTOP': 'GNOME'})['label'], 'GNOME Wayland')
+
+    def test_detect_distro_families(self):
+        with tempfile.TemporaryDirectory(prefix='crd-distro-test-') as tmp:
+            p = Path(tmp) / 'os-release'
+            p.write_text('ID=arch\nPRETTY_NAME="Arch Linux"\n')
+            self.assertEqual(hm.detect_distro(p)['family'], 'arch')
+            p.write_text('ID=ubuntu\nID_LIKE=debian\nPRETTY_NAME="Ubuntu 24.04"\n')
+            self.assertEqual(hm.detect_distro(p)['family'], 'debian')
+            p.write_text('ID=fedora\nPRETTY_NAME="Fedora Linux 42"\n')
+            self.assertEqual(hm.detect_distro(p)['family'], 'fedora')
+            p.write_text('ID=opensuse-tumbleweed\nID_LIKE="opensuse suse"\nPRETTY_NAME="openSUSE"\n')
+            self.assertEqual(hm.detect_distro(p)['family'], 'suse')
+
+    def test_parse_screencast_monitor_kde_and_gnome(self):
+        kde_nodes = [
+            {'info': {'state': 'running', 'props': {'media.name': 'kwin-screencast-DP-4'}}},
+        ]
+        self.assertEqual(hm.parse_screencast_monitor_from_pw_dump(kde_nodes), 'DP-4')
+
+        gnome_nodes = [
+            {
+                'info': {
+                    'state': 'running',
+                    'props': {
+                        'node.name': 'gnome-shell',
+                        'media.name': 'meta-screen-cast-src',
+                        'media.class': 'Stream/Output/Video',
+                    },
+                }
+            },
+        ]
+        self.assertEqual(hm.parse_screencast_monitor_from_pw_dump(gnome_nodes), 'GNOME Display')
+
+    def test_version_comparison_and_sha256_verification(self):
+        self.assertEqual(hm.parse_version('v2.1.3'), (2, 1, 3))
+        self.assertTrue(hm.is_newer_version('v2.0.1', '2.0.0'))
+        self.assertFalse(hm.is_newer_version('v2.0.0', '2.0.0'))
+        self.assertFalse(hm.is_newer_version('v1.9.9', '2.0.0'))
+
+        with tempfile.TemporaryDirectory(prefix='crd-sha-test-') as tmp:
+            archive = Path(tmp) / 'ChromeRemoteWayland-2.0.0.tar.gz'
+            archive.write_bytes(b'test-archive-bytes')
+            good = hashlib.sha256(b'test-archive-bytes').hexdigest()
+            hm.verify_sha256_file(archive, f'{good}  ChromeRemoteWayland-2.0.0.tar.gz\n')
+            with self.assertRaises(RuntimeError):
+                hm.verify_sha256_file(archive, f'{"0" * 64}  ChromeRemoteWayland-2.0.0.tar.gz\n')
+
+    def test_package_download_info_all_modes(self):
+        self.assertTrue(hm.build_package_download_info('v2.0.0', 'github', 'system-pacman')['asset'].endswith('.pkg.tar.zst'))
+        self.assertTrue(hm.build_package_download_info('v2.0.0', 'github', 'system-deb')['asset'].endswith('.deb'))
+        self.assertTrue(hm.build_package_download_info('v2.0.0', 'gitlab', 'system-rpm')['asset'].endswith('.rpm'))
+        self.assertTrue(hm.build_package_download_info('v2.0.0', 'github', 'appimage')['asset'].endswith('.AppImage'))
+        self.assertTrue(hm.build_package_download_info('v2.0.0', 'github', 'user')['asset'].endswith('.tar.gz'))
+
+    def test_check_for_updates_caches_result(self):
+        with tempfile.TemporaryDirectory(prefix='crd-upd-test-') as tmp:
+            state_dir = Path(tmp) / 'state'
+            cache_file = state_dir / 'update-cache.json'
+            with patch.object(hm, 'STATE', state_dir), \
+                 patch.object(hm, 'UPDATE_CACHE_FILE', cache_file), \
+                 patch.object(hm, 'detect_install_mode', return_value='user'), \
+                 patch.object(hm, 'resolve_latest_release', return_value=('v9.9.9', 'github', 'https://example/v9.9.9')) as res_mock:
+                info1 = hm.check_for_updates(force=False)
+                self.assertTrue(info1['update_available'])
+                self.assertEqual(info1['latest_version'], '9.9.9')
+                # Second call within TTL uses cache without calling network again
+                info2 = hm.check_for_updates(force=False)
+                self.assertEqual(info2['latest_tag'], 'v9.9.9')
+                self.assertEqual(res_mock.call_count, 1)
+
     def test_remove_registration_cleans_local_files_without_touching_others(self):
         with tempfile.TemporaryDirectory(prefix='crd-hm-test-') as tmp:
             root = Path(tmp)
@@ -72,13 +149,17 @@ class HostManagerTests(unittest.TestCase):
                 'host_name': 'test-pc',
                 'private_key': 'FAKE-KEY',
             }))
-            settings = lib_dir / 'settings.json'
+            settings = state_dir / 'settings.json'
+            legacy_settings = lib_dir / 'settings.json'
             settings.write_text(json.dumps({'host_config': str(host_json), 'host_id': 'id-1'}))
+            legacy_settings.write_text(json.dumps({'host_config': str(host_json), 'host_id': 'id-1'}))
             token = state_dir / 'portal-token'
             token.write_text('fake-portal-token')
 
             with patch.object(hm, 'CRD_CONFIG_DIR', crd_dir), \
+                 patch.object(hm, 'DEST', lib_dir), \
                  patch.object(hm, 'SETTINGS_FILE', settings), \
+                 patch.object(hm, 'LEGACY_SETTINGS_FILE', legacy_settings), \
                  patch.object(hm, 'TOKEN_FILE', token), \
                  patch.object(hm, 'stop_host') as stop_mock:
                 removed = hm.remove_registration(clear_portal_token=False)
@@ -86,6 +167,7 @@ class HostManagerTests(unittest.TestCase):
                 self.assertEqual(removed, 1)
                 self.assertFalse(host_json.exists())
                 self.assertFalse(settings.exists())
+                self.assertFalse(legacy_settings.exists())
                 self.assertTrue(token.exists())
 
     def test_parse_connected_clients_lifecycle(self):
@@ -101,7 +183,6 @@ class HostManagerTests(unittest.TestCase):
         ]
         clients, denied = hm.parse_connected_clients(entries)
         self.assertIsNone(denied)
-        # Pre-auth-only client (bob) must not appear as connected yet
         self.assertEqual(len(clients), 1)
         self.assertEqual(clients[0]['email'], 'alice@example.com')
         self.assertEqual(clients[0]['jid'], 'alice@example.com/chromoting_ftl_aaa')
@@ -109,7 +190,6 @@ class HostManagerTests(unittest.TestCase):
         self.assertEqual(clients[0]['connection'], 'relay')
         self.assertEqual(clients[0]['connected_at'], 1001.0)
 
-        # Disconnect removes alice cleanly (including repeated disconnect lines)
         entries.extend([
             (1020.0, 'Client disconnected: alice@example.com/chromoting_ftl_aaa; error = OK'),
             (1020.1, 'Client disconnected: alice@example.com/chromoting_ftl_aaa'),
@@ -138,13 +218,17 @@ class HostManagerTests(unittest.TestCase):
             state_dir = Path(tmp) / 'state'
             prefs_file = state_dir / 'tray-prefs.json'
             with patch.object(hm, 'STATE', state_dir), patch.object(hm, 'TRAY_PREFS_FILE', prefs_file):
-                self.assertEqual(hm.read_tray_prefs(), {'notify_connections': True})
-                hm.write_tray_prefs({'notify_connections': False})
+                self.assertEqual(
+                    hm.read_tray_prefs(),
+                    {'notify_connections': True, 'check_updates': True, 'notified_update_version': ''},
+                )
+                hm.write_tray_prefs({'notify_connections': False, 'check_updates': False, 'notified_update_version': '2.0.0'})
                 self.assertTrue(prefs_file.exists())
                 self.assertEqual(prefs_file.stat().st_mode & 0o777, 0o600)
-                self.assertEqual(hm.read_tray_prefs(), {'notify_connections': False})
+                self.assertFalse(hm.read_tray_prefs()['notify_connections'])
+                self.assertFalse(hm.read_tray_prefs()['check_updates'])
                 prefs_file.write_text('{corrupt-json')
-                self.assertEqual(hm.read_tray_prefs(), {'notify_connections': True})
+                self.assertTrue(hm.read_tray_prefs()['notify_connections'])
 
 
 if __name__ == '__main__':

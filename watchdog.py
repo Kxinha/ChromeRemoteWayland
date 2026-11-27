@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Self-healing watchdog for Chrome Remote Desktop on KDE Plasma Wayland."""
+"""Self-healing watchdog for Chrome Remote Desktop on KDE Plasma & GNOME Wayland."""
 import json
 import os
 from pathlib import Path
@@ -235,14 +235,16 @@ def save_state(state):
 
 
 def host_is_configured():
-    settings_path = DEST / 'settings.json'
-    if not settings_path.exists():
-        return False
-    try:
-        data = json.loads(settings_path.read_text())
-        return bool(data.get('host_config') and Path(data['host_config']).exists())
-    except (OSError, ValueError):
-        return False
+    for settings_path in (STATE / 'settings.json', Path(__file__).resolve().parent / 'settings.json', DEST / 'settings.json'):
+        if not settings_path.exists():
+            continue
+        try:
+            data = json.loads(settings_path.read_text())
+            if data.get('host_config') and Path(data['host_config']).exists():
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
 
 
 def main():

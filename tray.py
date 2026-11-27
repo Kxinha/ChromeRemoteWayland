@@ -1,8 +1,9 @@
 #!/usr/bin/python3
-"""System tray controller and guided setup wizard for ChromeRemoteWayland.
+"""System tray controller, Control Center window, updater, and setup wizard for ChromeRemoteWayland.
 
-Uses GTK3 + AyatanaAppIndicator3 (StatusNotifierItem) so it integrates natively
-with KDE Plasma Wayland and standard Linux trays with minimal RAM overhead.
+Uses GTK3 + optional AyatanaAppIndicator3 (StatusNotifierItem) so it works natively on:
+  - KDE Plasma Wayland (system tray + optional Control Center window)
+  - GNOME Wayland (system tray via AppIndicator extension AND standalone Control Center window)
 """
 import argparse
 import fcntl
@@ -18,12 +19,17 @@ import time
 import gi
 
 gi.require_version('Gtk', '3.0')
+AppIndicator3 = None
 try:
     gi.require_version('AyatanaAppIndicator3', '0.1')
     from gi.repository import AyatanaAppIndicator3 as AppIndicator3
 except (ImportError, ValueError):
-    gi.require_version('AppIndicator3', '0.1')
-    from gi.repository import AppIndicator3
+    try:
+        gi.require_version('AppIndicator3', '0.1')
+        from gi.repository import AppIndicator3
+    except (ImportError, ValueError):
+        AppIndicator3 = None
+
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
@@ -112,9 +118,11 @@ class RegistrationDialog(Gtk.Dialog):
     def __init__(self, on_success):
         super().__init__(title='ChromeRemoteWayland — Register / Switch Google Account')
         self.on_success = on_success
-        self.set_default_size(580, 480)
+        self.set_default_size(580, 490)
         self.set_border_width(12)
         self._busy = False
+        self._desktop = hm.detect_desktop()
+        self._distro = hm.detect_distro()
 
         box = self.get_content_area()
         box.set_spacing(10)
@@ -133,7 +141,8 @@ class RegistrationDialog(Gtk.Dialog):
         else:
             title_lbl.set_markup(
                 '<b>Register This Machine with Chrome Remote Desktop</b>\n'
-                '<small>Link this KDE Plasma Wayland desktop to your Google account in 3 quick steps.</small>'
+                f'<small>Link this {GLib.markup_escape_text(self._desktop["label"])} desktop '
+                'to your Google account in 3 quick steps.</small>'
             )
         title_lbl.set_line_wrap(True)
         box.pack_start(title_lbl, False, False, 0)
@@ -158,7 +167,7 @@ class RegistrationDialog(Gtk.Dialog):
         step1_lbl.set_markup(
             '<b>Step 1 — Get a one-time authorization command from Google</b>\n'
             '1. Open the setup page below, then click <b>Begin</b> → <b>Next</b> → <b>Authorize</b>.\n'
-            '2. Skip downloading the .deb file (already handled by Arch package).\n'
+            '2. Skip downloading the .deb file if the host package is already installed.\n'
             '3. Copy the <b>Debian Linux</b> command shown by Google.'
         )
         box.pack_start(step1_lbl, False, False, 0)
@@ -236,10 +245,10 @@ class RegistrationDialog(Gtk.Dialog):
             self.pkg_box.hide()
             self.submit_btn.set_sensitive(not self._busy)
         else:
+            hint = GLib.markup_escape_text(self._distro['crd_hint'])
             self.pkg_label.set_markup(
                 '<span foreground="#f59e0b"><b>Chrome Remote Desktop host package not found.</b></span>\n'
-                '<small>Install the AUR package <tt>chrome-remote-desktop</tt> first '
-                '(e.g. <tt>yay -S chrome-remote-desktop</tt>), then click Re-check.</small>'
+                f'<small>{hint} Then click Re-check.</small>'
             )
             self.pkg_box.show_all()
             self.submit_btn.set_sensitive(False)
@@ -296,15 +305,222 @@ class RegistrationDialog(Gtk.Dialog):
         if self.on_success:
             self.on_success()
         host_name = meta.get('host_name', 'this machine')
+        portal = self._desktop['portal_name']
         show_message(
             self,
             f'Registered "{host_name}" successfully!',
-            'Wayland remote access is starting now.\n\n'
-            'If KDE shows a screen-sharing permission popup, select your physical monitor and approve it once. '
+            f'Wayland remote access is starting now.\n\n'
+            f'If {portal} shows a screen-sharing permission popup, select your physical monitor and approve it once. '
             'Future starts will reuse the saved permission automatically.',
             msg_type=Gtk.MessageType.INFO,
             extra_url=hm.ACCESS_URL,
             extra_label='Open Chrome Remote Desktop Web',
+        )
+        self.destroy()
+
+
+class UpdateDialog(Gtk.Dialog):
+    """In-app update checker & safe installer supporting user, AppImage, and system packages."""
+
+    def __init__(self, snapshot=None, initial_info=None, on_updated=None):
+        super().__init__(title='ChromeRemoteWayland — Software Updates')
+        self.set_default_size(520, 290)
+        self.set_border_width(14)
+        self._snapshot = snapshot or {}
+        self._info = initial_info
+        self._on_updated = on_updated
+        self._busy = False
+
+        box = self.get_content_area()
+        box.set_spacing(10)
+
+        self.header_lbl = Gtk.Label(xalign=0)
+        self.header_lbl.set_line_wrap(True)
+        box.pack_start(self.header_lbl, False, False, 0)
+
+        self.detail_lbl = Gtk.Label(xalign=0)
+        self.detail_lbl.set_line_wrap(True)
+        box.pack_start(self.detail_lbl, False, False, 0)
+
+        self.restart_host_chk = Gtk.CheckButton(label='Restart remote host service after updating')
+        box.pack_start(self.restart_host_chk, False, False, 2)
+
+        self.remote_warn_lbl = Gtk.Label(xalign=0)
+        self.remote_warn_lbl.set_line_wrap(True)
+        box.pack_start(self.remote_warn_lbl, False, False, 0)
+
+        status_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.spinner = Gtk.Spinner()
+        self.status_lbl = Gtk.Label(xalign=0)
+        self.status_lbl.set_line_wrap(True)
+        status_row.pack_start(self.spinner, False, False, 0)
+        status_row.pack_start(self.status_lbl, True, True, 0)
+        box.pack_start(status_row, False, False, 4)
+
+        self.check_btn = self.add_button('Check Again', 200)
+        self.open_btn = self.add_button('Open Release Page', 201)
+        self.install_btn = self.add_button('Install Update', 202)
+        self.install_btn.get_style_context().add_class('suggested-action')
+        self.close_btn = self.add_button('Close', Gtk.ResponseType.CLOSE)
+        self.connect('response', self._on_response)
+
+        self.show_all()
+        self.restart_host_chk.hide()
+        self.remote_warn_lbl.hide()
+        self.install_btn.hide()
+
+        if self._info:
+            self._render_info(self._info)
+        else:
+            self._start_check()
+
+    def _set_busy(self, busy, msg=''):
+        self._busy = busy
+        self.status_lbl.set_text(msg)
+        self.check_btn.set_sensitive(not busy)
+        self.install_btn.set_sensitive(not busy)
+        self.close_btn.set_sensitive(not busy)
+        if busy:
+            self.spinner.start()
+        else:
+            self.spinner.stop()
+
+    def _start_check(self):
+        self._set_busy(True, 'Checking GitHub / GitLab for new releases...')
+        self.header_lbl.set_markup(f'<b>Current Version:</b> v{GLib.markup_escape_text(hm.VERSION)}')
+        self.detail_lbl.set_text('')
+
+        def worker():
+            info = hm.check_for_updates(force=True)
+            GLib.idle_add(self._on_check_done, info)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_check_done(self, info):
+        self._set_busy(False, '')
+        self._info = info
+        self._render_info(info)
+
+    def _render_info(self, info):
+        mode = info.get('install_mode', hm.detect_install_mode())
+        cur = info.get('current_version', hm.VERSION)
+        latest = info.get('latest_version', cur)
+        src = info.get('source', 'github')
+
+        if info.get('error'):
+            self.header_lbl.set_markup(f'<b>Could not check for updates</b> (Current: v{GLib.markup_escape_text(cur)})')
+            self.detail_lbl.set_markup(f'<span foreground="#ef4444">{GLib.markup_escape_text(info["error"])}</span>')
+            self.install_btn.hide()
+            self.restart_host_chk.hide()
+            self.remote_warn_lbl.hide()
+            return
+
+        if not info.get('update_available'):
+            self.header_lbl.set_markup(
+                f'<span foreground="#16a34a"><b>ChromeRemoteWayland is up to date (v{GLib.markup_escape_text(cur)})</b></span>'
+            )
+            self.detail_lbl.set_markup(
+                f'<small>Latest release on {GLib.markup_escape_text(src.title())}: '
+                f'<b>{GLib.markup_escape_text(info.get("latest_tag", "v" + latest))}</b> · '
+                f'Install mode: <tt>{GLib.markup_escape_text(mode)}</tt></small>'
+            )
+            self.install_btn.hide()
+            self.restart_host_chk.hide()
+            self.remote_warn_lbl.hide()
+            return
+
+        self.header_lbl.set_markup(
+            f'<b>Update available: v{GLib.markup_escape_text(cur)} → v{GLib.markup_escape_text(latest)}</b>'
+        )
+        if mode.startswith('system'):
+            asset = info.get('package_asset', '')
+            pkg_cmd = {
+                'system-pacman': f'sudo pacman -U {asset}',
+                'system-deb': f'sudo apt install ./{asset}',
+                'system-rpm': f'sudo dnf install ./{asset}',
+            }.get(mode, 'Upgrade using your system package manager')
+            self.detail_lbl.set_markup(
+                f'Installed as a system package (<tt>{GLib.markup_escape_text(mode)}</tt>).\n\n'
+                f'Download <b>{GLib.markup_escape_text(asset)}</b> from the release page and run:\n'
+                f'<tt>{GLib.markup_escape_text(pkg_cmd)}</tt>'
+            )
+            self.install_btn.hide()
+            self.restart_host_chk.hide()
+            self.remote_warn_lbl.hide()
+        elif mode == 'appimage':
+            asset = info.get('package_asset', '')
+            self.detail_lbl.set_markup(
+                f'Running from a portable AppImage.\n'
+                f'You can update the local helper &amp; tray in-place now, or download <b>{GLib.markup_escape_text(asset)}</b>.'
+            )
+            self._configure_user_update_controls()
+        else:
+            self.detail_lbl.set_markup(
+                f'Downloads <tt>{GLib.markup_escape_text(info.get("latest_tag", ""))}</tt> from '
+                f'<b>{GLib.markup_escape_text(src.title())}</b>, verifies its SHA-256 checksum, '
+                'and updates ChromeRemoteWayland cleanly in-place.'
+            )
+            self._configure_user_update_controls()
+
+    def _configure_user_update_controls(self):
+        clients = self._snapshot.get('connected_clients', [])
+        self.restart_host_chk.show()
+        self.install_btn.show()
+        if clients:
+            self.restart_host_chk.set_active(False)
+            emails = GLib.markup_escape_text(', '.join(sorted({c['email'] for c in clients})))
+            self.remote_warn_lbl.set_markup(
+                f'<span foreground="#f59e0b"><small><b>Active remote session ({emails}):</b> '
+                'Leaving host restart unchecked updates files and the tray safely without dropping your connection.</small></span>'
+            )
+            self.remote_warn_lbl.show()
+        else:
+            self.restart_host_chk.set_active(True)
+            self.remote_warn_lbl.hide()
+
+    def _on_response(self, _dialog, response_id):
+        if response_id == 200:
+            self._start_check()
+            return
+        if response_id == 201:
+            url = (self._info or {}).get('release_url') or f'{hm.GITHUB_URL}/releases'
+            open_url(url)
+            return
+        if response_id == 202 and self._info and not self._busy:
+            tag = self._info['latest_tag']
+            source = self._info.get('source', 'github')
+            restart_host = self.restart_host_chk.get_active()
+            self._set_busy(True, f'Downloading, verifying SHA-256, and installing {tag}...')
+
+            def worker():
+                try:
+                    res = hm.apply_user_update(tag, source=source, restart_host=restart_host)
+                    GLib.idle_add(self._on_install_done, res, None)
+                except Exception as exc:  # noqa: BLE001
+                    GLib.idle_add(self._on_install_done, None, str(exc))
+
+            threading.Thread(target=worker, daemon=True).start()
+            return
+        if not self._busy:
+            self.destroy()
+
+    def _on_install_done(self, res, error):
+        self._set_busy(False, '')
+        if error:
+            self.status_lbl.set_markup(f'<span foreground="#ef4444">{GLib.markup_escape_text(error)}</span>')
+            return
+        if self._on_updated:
+            self._on_updated()
+        note = (
+            'The remote host and tray were restarted cleanly.'
+            if res.get('restarted_host')
+            else 'Files and tray were updated safely without restarting the active remote host session.'
+        )
+        show_message(
+            self,
+            f'Updated to ChromeRemoteWayland v{res["updated_to"]}!',
+            note,
+            msg_type=Gtk.MessageType.INFO,
         )
         self.destroy()
 
@@ -374,43 +590,272 @@ class LogViewerDialog(Gtk.Dialog):
         Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(text, -1)
 
 
-class TrayApp:
-    """GTK3 + AyatanaAppIndicator3 tray icon controlling ChromeRemoteWayland."""
+class ControlWindow(Gtk.Window):
+    """Standalone GTK3 Control Center window (works natively on GNOME & KDE Wayland)."""
 
-    def __init__(self, open_setup_on_start=False):
+    def __init__(self, controller, quit_on_close=False):
+        super().__init__(title=f'ChromeRemoteWayland v{hm.VERSION}')
+        self.controller = controller
+        self._quit_on_close = quit_on_close
+        self._syncing = False
+        self.set_default_size(520, 480)
+        self.set_border_width(14)
+        self.connect('delete-event', self._on_delete)
+
+        root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.add(root_box)
+
+        # Header status card
+        self.headline_lbl = Gtk.Label(xalign=0)
+        self.headline_lbl.set_line_wrap(True)
+        self.client_lbl = Gtk.Label(xalign=0)
+        self.client_lbl.set_line_wrap(True)
+        self.meta_lbl = Gtk.Label(xalign=0)
+        self.meta_lbl.set_line_wrap(True)
+        root_box.pack_start(self.headline_lbl, False, False, 0)
+        root_box.pack_start(self.client_lbl, False, False, 0)
+        root_box.pack_start(self.meta_lbl, False, False, 0)
+
+        # GNOME AppIndicator informational tip (shown only if on GNOME without extension)
+        self.gnome_tip_lbl = Gtk.Label(xalign=0)
+        self.gnome_tip_lbl.set_line_wrap(True)
+        root_box.pack_start(self.gnome_tip_lbl, False, False, 0)
+
+        # Update available banner (hidden when up-to-date)
+        self.update_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.update_lbl = Gtk.Label(xalign=0)
+        self.update_lbl.set_line_wrap(True)
+        self.update_btn = Gtk.Button(label='Install / View Update')
+        self.update_btn.get_style_context().add_class('suggested-action')
+        self.update_btn.connect('clicked', lambda *_: self.controller._open_update_dialog(force_check=False))
+        self.update_box.pack_start(self.update_lbl, True, True, 0)
+        self.update_box.pack_end(self.update_btn, False, False, 0)
+        root_box.pack_start(self.update_box, False, False, 2)
+
+        root_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
+
+        # Primary service buttons
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.toggle_btn = Gtk.Button(label='Start Remote Access')
+        self.toggle_btn.connect('clicked', lambda *_: self.controller._on_toggle_host())
+        self.restart_btn = Gtk.Button(label='Restart')
+        self.restart_btn.connect('clicked', lambda *_: self.controller._on_restart_host())
+        self.wd_now_btn = Gtk.Button(label='Health Check Now')
+        self.wd_now_btn.connect('clicked', lambda *_: self.controller._on_run_watchdog_now())
+        btn_row.pack_start(self.toggle_btn, True, True, 0)
+        btn_row.pack_start(self.restart_btn, False, False, 0)
+        btn_row.pack_start(self.wd_now_btn, False, False, 0)
+        root_box.pack_start(btn_row, False, False, 0)
+
+        # Toggles grid
+        grid = Gtk.Grid(column_spacing=12, row_spacing=6)
+        self.sw_host_auto = self._add_switch_row(grid, 0, 'Start Remote Access on Login', self._on_sw_host)
+        self.sw_watchdog = self._add_switch_row(grid, 1, 'Self-Healing Watchdog (60s)', self._on_sw_watchdog)
+        self.sw_tray_auto = self._add_switch_row(grid, 2, 'Start Tray Service on Login', self._on_sw_tray)
+        self.sw_notify = self._add_switch_row(grid, 3, 'Notify on Client Connect / Disconnect', self._on_sw_notify)
+        self.sw_updates = self._add_switch_row(grid, 4, 'Check for Updates Automatically', self._on_sw_updates)
+        root_box.pack_start(grid, False, False, 4)
+
+        root_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
+
+        # Account & tools buttons
+        acct_row1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.reg_btn = Gtk.Button(label='Register / Switch Google Account...')
+        self.reg_btn.connect('clicked', lambda *_: self.controller._open_registration_wizard())
+        self.rm_btn = Gtk.Button(label='Remove Registration...')
+        self.rm_btn.connect('clicked', lambda *_: self.controller._on_remove_registration())
+        acct_row1.pack_start(self.reg_btn, True, True, 0)
+        acct_row1.pack_start(self.rm_btn, False, False, 0)
+        root_box.pack_start(acct_row1, False, False, 0)
+
+        acct_row2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.portal_btn = Gtk.Button(label='Reset Monitor Permission...')
+        self.portal_btn.connect('clicked', lambda *_: self.controller._on_reset_portal())
+        self.logs_btn = Gtk.Button(label='View Logs...')
+        self.logs_btn.connect('clicked', lambda *_: self.controller._on_view_logs())
+        self.chk_upd_btn = Gtk.Button(label='Check for Updates...')
+        self.chk_upd_btn.connect('clicked', lambda *_: self.controller._open_update_dialog(force_check=True))
+        acct_row2.pack_start(self.portal_btn, True, True, 0)
+        acct_row2.pack_start(self.logs_btn, False, False, 0)
+        acct_row2.pack_start(self.chk_upd_btn, False, False, 0)
+        root_box.pack_start(acct_row2, False, False, 0)
+
+        # Footer
+        foot_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        web_btn = Gtk.Button(label='Open Chrome Remote Desktop Web')
+        web_btn.connect('clicked', lambda *_: open_url(hm.ACCESS_URL))
+        about_btn = Gtk.Button(label='About')
+        about_btn.connect('clicked', lambda *_: self.controller._on_about())
+        foot_row.pack_start(web_btn, True, True, 0)
+        foot_row.pack_end(about_btn, False, False, 0)
+        root_box.pack_end(foot_row, False, False, 0)
+
+    def _add_switch_row(self, grid, row, label_text, callback):
+        lbl = Gtk.Label(label=label_text, xalign=0)
+        lbl.set_hexpand(True)
+        sw = Gtk.Switch()
+        sw.set_halign(Gtk.Align.END)
+        sw.connect('notify::active', callback)
+        grid.attach(lbl, 0, row, 1, 1)
+        grid.attach(sw, 1, row, 1, 1)
+        return sw
+
+    def _on_delete(self, *_):
+        if self._quit_on_close:
+            Gtk.main_quit()
+            return False
+        self.hide()
+        return True
+
+    def _on_sw_host(self, sw, _pspec):
+        if not self._syncing:
+            self.controller._run_bg(lambda: hm.set_host_autostart(sw.get_active()), 'Could not change autostart')
+
+    def _on_sw_watchdog(self, sw, _pspec):
+        if not self._syncing:
+            self.controller._run_bg(lambda: hm.set_watchdog_enabled(sw.get_active()), 'Could not change watchdog state')
+
+    def _on_sw_tray(self, sw, _pspec):
+        if not self._syncing:
+            self.controller._run_bg(lambda: hm.set_tray_autostart(sw.get_active()), 'Could not change tray autostart')
+
+    def _on_sw_notify(self, sw, _pspec):
+        if not self._syncing:
+            self.controller._save_pref('notify_connections', sw.get_active())
+
+    def _on_sw_updates(self, sw, _pspec):
+        if not self._syncing:
+            self.controller._save_pref('check_updates', sw.get_active())
+
+    def apply_snapshot(self, snap, update_info=None, gnome_indicator_ok=None):
+        self._syncing = True
+        try:
+            color = {
+                'connected': '#0284c7',
+                'online': '#16a34a',
+                'warn': '#d97706',
+                'offline': '#dc2626',
+                'unregistered': '#64748b',
+            }.get(snap['level'], '#64748b')
+            self.headline_lbl.set_markup(
+                f'<span size="large" foreground="{color}"><b>● {GLib.markup_escape_text(snap["headline"])}</b></span>'
+            )
+
+            clients = snap.get('connected_clients', [])
+            if clients:
+                c = clients[0]
+                parts = [c['email']]
+                if c.get('connection'):
+                    parts.append(c['connection'])
+                parts.append(format_duration(c.get('connected_at')))
+                extra = f' (+{len(clients) - 1} more)' if len(clients) > 1 else ''
+                self.client_lbl.set_markup(
+                    f'<b>Active Session:</b> {GLib.markup_escape_text(" · ".join(parts) + extra)}'
+                )
+            elif snap['host_active'] == 'active':
+                self.client_lbl.set_markup('<b>Active Session:</b> No active remote session')
+            else:
+                self.client_lbl.set_markup('<b>Active Session:</b> Host not running')
+
+            wd_state = snap['watchdog_state']
+            wd_reason = wd_state.get('last_reason', 'disabled' if not snap['watchdog_enabled'] else 'active')
+            desktop_lbl = snap.get('desktop', {}).get('label', 'Wayland')
+            distro_lbl = snap.get('distro', {}).get('pretty_name', 'Linux')
+            self.meta_lbl.set_markup(
+                f'<small>{GLib.markup_escape_text(desktop_lbl)} · {GLib.markup_escape_text(distro_lbl)} · '
+                f'Watchdog: {GLib.markup_escape_text(wd_reason)} ({GLib.markup_escape_text(format_age(wd_state.get("last_check_ts")))})</small>'
+            )
+
+            if snap.get('desktop', {}).get('id') == 'gnome' and gnome_indicator_ok is False:
+                self.gnome_tip_lbl.set_markup(
+                    '<small><span foreground="#0284c7"><b>GNOME Tip:</b></span> '
+                    'Enable the <i>AppIndicator and KStatusNotifierItem Support</i> GNOME Shell extension '
+                    'if you also want a top-bar tray icon. You can control everything from this window anytime.</small>'
+                )
+                self.gnome_tip_lbl.show()
+            else:
+                self.gnome_tip_lbl.hide()
+
+            upd = update_info or snap.get('update_info')
+            if upd and upd.get('update_available'):
+                self.update_lbl.set_markup(
+                    f'<span foreground="#0284c7"><b>Update available: v{GLib.markup_escape_text(upd["latest_version"])}</b></span>'
+                )
+                self.update_box.show_all()
+            else:
+                self.update_box.hide()
+
+            has_host = bool(snap['pkg_installed'] and snap['host'])
+            running = snap['host_active'] in ('active', 'activating', 'reloading')
+            self.toggle_btn.set_label('Stop Remote Access' if running else 'Start Remote Access')
+            self.toggle_btn.set_sensitive(has_host)
+            self.restart_btn.set_sensitive(has_host)
+            self.wd_now_btn.set_sensitive(has_host)
+            self.rm_btn.set_sensitive(bool(snap['host']))
+            self.portal_btn.set_sensitive(has_host)
+
+            self.sw_host_auto.set_active(snap['host_enabled'])
+            self.sw_host_auto.set_sensitive(has_host)
+            self.sw_watchdog.set_active(snap['watchdog_enabled'] or snap['watchdog_active'])
+            self.sw_tray_auto.set_active(snap['tray_enabled'])
+            self.sw_notify.set_active(snap.get('notify_connections', True))
+            self.sw_updates.set_active(snap.get('check_updates', True))
+        finally:
+            self._syncing = False
+
+
+class TrayApp:
+    """GTK3 + optional AyatanaAppIndicator3 controller for ChromeRemoteWayland."""
+
+    def __init__(self, open_setup_on_start=False, open_window_on_start=False):
         self._updating_menu = False
         self._polling = False
         self._snapshot = None
-        self._known_clients = None  # None until first snapshot completes
+        self._update_info = hm.read_cached_update_info()
+        self._gnome_indicator_ok = hm.gnome_appindicator_enabled()
+        self._known_clients = None
         self._known_denied_ts = None
         self._reg_dialog = None
         self._log_dialog = None
+        self._upd_dialog = None
+        self._ctrl_window = None
 
-        self.indicator = AppIndicator3.Indicator.new(
-            'chrome-remote-wayland',
-            'crd-wayland-unregistered',
-            AppIndicator3.IndicatorCategory.SYSTEM_SERVICES,
-        )
-        if ICON_DIR.is_dir():
-            self.indicator.set_icon_theme_path(str(ICON_DIR))
-        self.indicator.set_status(AppIndicator3.IndicatorStatus.ACTIVE)
-        self.indicator.set_title('ChromeRemoteWayland')
-
-        self._build_menu()
-        self.indicator.set_menu(self.menu)
+        self.indicator = None
+        if AppIndicator3 is not None:
+            self.indicator = AppIndicator3.Indicator.new(
+                'chrome-remote-wayland',
+                'crd-wayland-unregistered',
+                AppIndicator3.IndicatorCategory.SYSTEM_SERVICES,
+            )
+            if ICON_DIR.is_dir():
+                self.indicator.set_icon_theme_path(str(ICON_DIR))
+            self.indicator.set_status(AppIndicator3.IndicatorStatus.ACTIVE)
+            self.indicator.set_title('ChromeRemoteWayland')
+            self._build_menu()
+            self.indicator.set_menu(self.menu)
 
         self.refresh_async()
         GLib.timeout_add_seconds(5, self._periodic_refresh)
+        GLib.timeout_add_seconds(15, self._initial_update_check)
+        GLib.timeout_add_seconds(hm.UPDATE_CACHE_TTL_S, self._periodic_update_check)
+
+        if open_window_on_start or self.indicator is None:
+            GLib.idle_add(self._open_control_window)
         if open_setup_on_start:
             GLib.idle_add(self._open_registration_wizard)
 
     def _build_menu(self):
         self.menu = Gtk.Menu()
 
+        # Optional Update banner item (hidden unless update available)
+        self.update_banner_item = Gtk.MenuItem(label='⬆ Update Available...')
+        self.update_banner_item.connect('activate', lambda *_: self._open_update_dialog(force_check=False))
+        self.menu.append(self.update_banner_item)
+
         # Live status header
         self.status_item = Gtk.MenuItem(label='Checking status...')
         self.status_item.set_sensitive(False)
-        self.client_item = Gtk.MenuItem(label='Session: Checking...')
+        self.client_item = Gtk.MenuItem(label='Client: Checking...')
         self.client_item.set_sensitive(False)
         self.detail_item = Gtk.MenuItem(label='Watchdog: checking...')
         self.detail_item.set_sensitive(False)
@@ -418,6 +863,11 @@ class TrayApp:
         self.menu.append(self.client_item)
         self.menu.append(self.detail_item)
         self.menu.append(Gtk.SeparatorMenuItem())
+
+        # Control Center window shortcut
+        open_win_item = Gtk.MenuItem(label='Open Control Center...')
+        open_win_item.connect('activate', lambda *_: self._open_control_window())
+        self.menu.append(open_win_item)
 
         # Host runtime controls
         self.toggle_host_item = Gtk.MenuItem(label='Start Remote Access')
@@ -431,7 +881,7 @@ class TrayApp:
         self.menu.append(self.check_now_item)
         self.menu.append(Gtk.SeparatorMenuItem())
 
-        # Autostart, Watchdog & Notification checkboxes
+        # Autostart, Watchdog, Notifications & Update checkboxes
         self.autostart_host_item = Gtk.CheckMenuItem(label='Start Remote Access on Login')
         self.autostart_host_item.connect('toggled', self._on_toggle_host_autostart)
         self.watchdog_item = Gtk.CheckMenuItem(label='Self-Healing Watchdog (60s)')
@@ -440,10 +890,13 @@ class TrayApp:
         self.autostart_tray_item.connect('toggled', self._on_toggle_tray_autostart)
         self.notify_item = Gtk.CheckMenuItem(label='Notify on Client Connect / Disconnect')
         self.notify_item.connect('toggled', self._on_toggle_notifications)
+        self.auto_update_item = Gtk.CheckMenuItem(label='Check for Updates Automatically')
+        self.auto_update_item.connect('toggled', self._on_toggle_auto_update)
         self.menu.append(self.autostart_host_item)
         self.menu.append(self.watchdog_item)
         self.menu.append(self.autostart_tray_item)
         self.menu.append(self.notify_item)
+        self.menu.append(self.auto_update_item)
         self.menu.append(Gtk.SeparatorMenuItem())
 
         # Google Account & Machine submenu
@@ -471,10 +924,13 @@ class TrayApp:
         account_root.set_submenu(account_sub)
         self.menu.append(account_root)
 
+        check_upd_item = Gtk.MenuItem(label='Check for Updates...')
+        check_upd_item.connect('activate', lambda *_: self._open_update_dialog(force_check=True))
         logs_item = Gtk.MenuItem(label='View Logs...')
         logs_item.connect('activate', self._on_view_logs)
         about_item = Gtk.MenuItem(label='About ChromeRemoteWayland...')
         about_item.connect('activate', self._on_about)
+        self.menu.append(check_upd_item)
         self.menu.append(logs_item)
         self.menu.append(about_item)
         self.menu.append(Gtk.SeparatorMenuItem())
@@ -484,10 +940,46 @@ class TrayApp:
         self.menu.append(quit_item)
 
         self.menu.show_all()
+        self.update_banner_item.hide()
 
     def _periodic_refresh(self):
         self.refresh_async()
         return True
+
+    def _initial_update_check(self):
+        self._check_updates_bg(force=False)
+        return False
+
+    def _periodic_update_check(self):
+        self._check_updates_bg(force=False)
+        return True
+
+    def _check_updates_bg(self, force=False):
+        prefs = hm.read_tray_prefs()
+        if not force and not prefs.get('check_updates', True):
+            return
+
+        def worker():
+            info = hm.check_for_updates(force=force)
+            GLib.idle_add(self._on_update_checked, info)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_update_checked(self, info):
+        self._update_info = info
+        if info and info.get('update_available'):
+            latest = info['latest_version']
+            prefs = hm.read_tray_prefs()
+            if prefs.get('notified_update_version') != latest:
+                prefs['notified_update_version'] = latest
+                hm.write_tray_prefs(prefs)
+                send_notification(
+                    f'ChromeRemoteWayland v{latest} available',
+                    'Open ChromeRemoteWayland → Check for Updates to install.',
+                    icon_name='crd-wayland-online',
+                )
+        if self._snapshot:
+            self._apply_snapshot(self._snapshot)
 
     def refresh_async(self):
         if self._polling:
@@ -543,6 +1035,14 @@ class TrayApp:
     def _apply_snapshot(self, snap):
         self._snapshot = snap
         self._maybe_notify_client_changes(snap)
+        upd = self._update_info or snap.get('update_info')
+
+        if self._ctrl_window is not None:
+            self._ctrl_window.apply_snapshot(snap, update_info=upd, gnome_indicator_ok=self._gnome_indicator_ok)
+
+        if self.indicator is None:
+            return
+
         self._updating_menu = True
         try:
             icon_name = ICON_MAP.get(snap['level'], 'crd-wayland-unregistered')
@@ -558,6 +1058,12 @@ class TrayApp:
                 )
             else:
                 self.indicator.set_title(f"ChromeRemoteWayland — {snap['headline']}")
+
+            if upd and upd.get('update_available'):
+                self.update_banner_item.set_label(f"⬆ Update Available: v{upd['latest_version']}...")
+                self.update_banner_item.show()
+            else:
+                self.update_banner_item.hide()
 
             bullet = {
                 'connected': '◉',
@@ -607,8 +1113,32 @@ class TrayApp:
             self.watchdog_item.set_active(snap['watchdog_enabled'] or snap['watchdog_active'])
             self.autostart_tray_item.set_active(snap['tray_enabled'])
             self.notify_item.set_active(snap.get('notify_connections', True))
+            self.auto_update_item.set_active(snap.get('check_updates', True))
         finally:
             self._updating_menu = False
+
+    def _open_control_window(self):
+        if self._ctrl_window is None:
+            self._ctrl_window = ControlWindow(self, quit_on_close=(self.indicator is None))
+            self._ctrl_window.show_all()
+            if self._snapshot:
+                self._ctrl_window.apply_snapshot(
+                    self._snapshot,
+                    update_info=self._update_info,
+                    gnome_indicator_ok=self._gnome_indicator_ok,
+                )
+        else:
+            self._ctrl_window.show()
+        self._ctrl_window.present()
+
+    def _open_update_dialog(self, force_check=False):
+        if self._upd_dialog is not None:
+            self._upd_dialog.present()
+            return
+        initial = None if force_check else self._update_info
+        dlg = UpdateDialog(snapshot=self._snapshot, initial_info=initial, on_updated=self.refresh_async)
+        self._upd_dialog = dlg
+        dlg.connect('destroy', lambda *_: setattr(self, '_upd_dialog', None))
 
     def _confirm_if_client_connected(self, action_label):
         clients = (self._snapshot or {}).get('connected_clients', [])
@@ -640,6 +1170,14 @@ class TrayApp:
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _save_pref(self, key, value):
+        def save():
+            prefs = hm.read_tray_prefs()
+            prefs[key] = value
+            hm.write_tray_prefs(prefs)
+
+        self._run_bg(save, 'Could not save preference')
+
     def _on_toggle_host(self, *_):
         if not self._snapshot:
             return
@@ -662,32 +1200,27 @@ class TrayApp:
     def _on_toggle_host_autostart(self, item):
         if self._updating_menu:
             return
-        desired = item.get_active()
-        self._run_bg(lambda: hm.set_host_autostart(desired), 'Could not change autostart')
+        self._run_bg(lambda: hm.set_host_autostart(item.get_active()), 'Could not change autostart')
 
     def _on_toggle_watchdog(self, item):
         if self._updating_menu:
             return
-        desired = item.get_active()
-        self._run_bg(lambda: hm.set_watchdog_enabled(desired), 'Could not change watchdog state')
+        self._run_bg(lambda: hm.set_watchdog_enabled(item.get_active()), 'Could not change watchdog state')
 
     def _on_toggle_tray_autostart(self, item):
         if self._updating_menu:
             return
-        desired = item.get_active()
-        self._run_bg(lambda: hm.set_tray_autostart(desired), 'Could not change tray autostart')
+        self._run_bg(lambda: hm.set_tray_autostart(item.get_active()), 'Could not change tray autostart')
 
     def _on_toggle_notifications(self, item):
         if self._updating_menu:
             return
-        desired = item.get_active()
+        self._save_pref('notify_connections', item.get_active())
 
-        def save():
-            prefs = hm.read_tray_prefs()
-            prefs['notify_connections'] = desired
-            hm.write_tray_prefs(prefs)
-
-        self._run_bg(save, 'Could not save notification preference')
+    def _on_toggle_auto_update(self, item):
+        if self._updating_menu:
+            return
+        self._save_pref('check_updates', item.get_active())
 
     def _open_registration_wizard(self):
         if self._reg_dialog is not None:
@@ -701,6 +1234,7 @@ class TrayApp:
         host = hm.active_host_info()
         if not host:
             return
+        portal = hm.detect_desktop()['portal_name']
         dialog = Gtk.Dialog(title='Remove Machine Registration')
         dialog.set_border_width(12)
         box = dialog.get_content_area()
@@ -726,7 +1260,7 @@ class TrayApp:
         )
         box.pack_start(lbl, False, False, 0)
 
-        clear_tok = Gtk.CheckButton(label='Also reset saved KDE screen-sharing permission (portal token)')
+        clear_tok = Gtk.CheckButton(label=f'Also reset saved {portal} screen-sharing permission (portal token)')
         box.pack_start(clear_tok, False, False, 0)
 
         dialog.add_button('Cancel', Gtk.ResponseType.CANCEL)
@@ -762,10 +1296,11 @@ class TrayApp:
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_reset_portal(self, *_):
+        portal = hm.detect_desktop()['portal_name']
         clients = (self._snapshot or {}).get('connected_clients', [])
         msg_type = Gtk.MessageType.WARNING if clients else Gtk.MessageType.QUESTION
         secondary = (
-            'This clears the saved portal token and restarts the host so KDE will ask you to choose '
+            f'This clears the saved portal token and restarts the host so {portal} will ask you to choose '
             'which physical monitor to share.'
         )
         if clients:
@@ -777,7 +1312,7 @@ class TrayApp:
             flags=Gtk.DialogFlags.MODAL,
             message_type=msg_type,
             buttons=Gtk.ButtonsType.YES_NO,
-            text='Reset KDE screen-sharing permission?',
+            text=f'Reset {portal} screen-sharing permission?',
         )
         dialog.format_secondary_text(secondary)
         response = dialog.run()
@@ -798,9 +1333,9 @@ class TrayApp:
         about.set_program_name('ChromeRemoteWayland')
         about.set_version(hm.VERSION)
         about.set_comments(
-            'Share your existing KDE Plasma Wayland physical desktop through Chrome Remote Desktop '
-            'with multi-monitor deadlock protection, PipeWire resize guard, self-healing watchdog, '
-            'and native tray controls.\n\n'
+            'Share your existing KDE Plasma or GNOME Wayland physical desktop through '
+            'Chrome Remote Desktop with multi-monitor deadlock protection, PipeWire resize guard, '
+            'self-healing watchdog, live client presence, and built-in updates.\n\n'
             'Built upon Nyvrane/crd-wayland-monitor (MIT License).'
         )
         about.set_website(hm.GITHUB_URL)
@@ -831,10 +1366,10 @@ def acquire_single_instance_lock():
     return handle
 
 
-def signal_running_instance_setup():
+def signal_running_instance(sig):
     try:
         pid = int(LOCK_PATH.read_text().strip())
-        os.kill(pid, signal.SIGUSR1)
+        os.kill(pid, sig)
         return True
     except (OSError, ValueError):
         return False
@@ -848,21 +1383,25 @@ except (ImportError, AttributeError):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='ChromeRemoteWayland system tray icon.')
+    parser = argparse.ArgumentParser(description='ChromeRemoteWayland system tray & Control Center.')
     parser.add_argument('--setup', action='store_true', help='Open the Google account registration wizard immediately.')
+    parser.add_argument('--window', action='store_true', help='Open the GTK3 Control Center window immediately.')
     args = parser.parse_args()
 
     lock = acquire_single_instance_lock()
     if lock is None:
-        if args.setup and signal_running_instance_setup():
+        if args.setup and signal_running_instance(signal.SIGUSR1):
+            return 0
+        if args.window and signal_running_instance(signal.SIGUSR2):
             return 0
         print('ChromeRemoteWayland tray is already running.', file=sys.stderr)
         return 0
 
-    app = TrayApp(open_setup_on_start=args.setup)
+    app = TrayApp(open_setup_on_start=args.setup, open_window_on_start=args.window)
     _unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda *_: (Gtk.main_quit(), False)[1])
     _unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda *_: (Gtk.main_quit(), False)[1])
     _unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, lambda *_: (app._open_registration_wizard(), True)[1])
+    _unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, lambda *_: (app._open_control_window(), True)[1])
     Gtk.main()
     return 0
 

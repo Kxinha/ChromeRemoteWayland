@@ -1,6 +1,11 @@
 #!/usr/bin/python3
-"""Shared management backend for ChromeRemoteWayland services and Google host registration."""
+"""Shared management backend for ChromeRemoteWayland services, updates, and host registration.
+
+Supports KDE Plasma Wayland and GNOME Wayland across Arch, Debian/Ubuntu,
+Fedora/RHEL/openSUSE, and portable user/AppImage installations.
+"""
 import getpass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,20 +14,27 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
+import tarfile
 import tempfile
 import time
+import urllib.error
+import urllib.request
 
 HOME = Path.home()
+MODULE_DIR = Path(__file__).resolve().parent
 DEST = HOME / '.local/lib/crd-wayland-monitor'
+SYSTEM_DEST = Path('/usr/lib/chrome-remote-wayland')
 STATE = Path(os.environ.get('XDG_STATE_HOME', str(HOME / '.local/state'))) / 'crd-wayland-monitor'
 CRD_CONFIG_DIR = HOME / '.config/chrome-remote-desktop'
-SETTINGS_FILE = DEST / 'settings.json'
+SETTINGS_FILE = STATE / 'settings.json'
+LEGACY_SETTINGS_FILE = DEST / 'settings.json'
 TOKEN_FILE = STATE / 'portal-token'
 WATCHDOG_STATE_FILE = STATE / 'watchdog-state.json'
 PAUSED_FILE = STATE / 'paused-by-user'
 PREVIOUS_SYS_FILE = STATE / 'previous-system-service.json'
-
 TRAY_PREFS_FILE = STATE / 'tray-prefs.json'
+UPDATE_CACHE_FILE = STATE / 'update-cache.json'
 
 HOST_UNIT = 'app-local.crd.WaylandMonitor.service'
 WATCHDOG_UNIT = 'crd-wayland-watchdog.service'
@@ -35,10 +47,14 @@ START_HOST_BINARY = Path('/opt/google/chrome-remote-desktop/start-host')
 HEADLESS_URL = 'https://remotedesktop.google.com/headless'
 ACCESS_URL = 'https://remotedesktop.google.com/access'
 DEFAULT_REDIRECT_URL = 'https://remotedesktop.google.com/_/oauthredirect'
-GITHUB_URL = 'https://github.com/Kxinha/ChromeRemoteWayland'
-GITLAB_URL = 'https://gitlab.com/kxinha/ChromeRemoteWayland'
+GITHUB_REPO = 'Kxinha/ChromeRemoteWayland'
+GITLAB_REPO = 'kxinha/ChromeRemoteWayland'
+GITHUB_URL = f'https://github.com/{GITHUB_REPO}'
+GITLAB_URL = f'https://gitlab.com/{GITLAB_REPO}'
 UPSTREAM_URL = 'https://github.com/Nyvrane/crd-wayland-monitor'
-VERSION = '1.1.0'
+VERSION = '2.0.0'
+
+UPDATE_CACHE_TTL_S = 6 * 3600
 
 _CLIENT_AUTH_RE = re.compile(r'Client authenticated:\s+(\S+)')
 _CLIENT_DISC_RE = re.compile(r'Client disconnected:\s+([^\s;]+)')
@@ -81,6 +97,212 @@ def crd_package_installed():
     return HOST_BINARY.exists() and START_HOST_BINARY.exists()
 
 
+def detect_distro(os_release_path=Path('/etc/os-release')):
+    """Detect Linux distro family and return install guidance metadata."""
+    info = {}
+    try:
+        for line in os_release_path.read_text(errors='replace').splitlines():
+            line = line.strip()
+            if '=' in line and not line.startswith('#'):
+                k, v = line.split('=', 1)
+                info[k] = v.strip().strip('"').strip("'")
+    except OSError:
+        pass
+
+    distro_id = info.get('ID', '').lower()
+    id_like = info.get('ID_LIKE', '').lower().split()
+    pretty = info.get('PRETTY_NAME') or info.get('NAME') or 'Linux'
+    tokens = {distro_id, *id_like}
+
+    if distro_id in ('arch', 'cachyos', 'endeavouros', 'manjaro', 'garuda') or 'arch' in tokens:
+        return {
+            'family': 'arch',
+            'id': distro_id or 'arch',
+            'pretty_name': pretty,
+            'pkg_format': 'pacman',
+            'deps_cmd': (
+                'sudo pacman -S --needed base-devel glib2 pipewire python pkgconf '
+                'python-gobject gtk3 libayatana-appindicator libnotify'
+            ),
+            'crd_hint': 'Install AUR package chrome-remote-desktop (e.g. yay -S chrome-remote-desktop).',
+        }
+    if distro_id in ('debian', 'ubuntu', 'linuxmint', 'pop', 'elementary', 'zorin', 'kali') or 'debian' in tokens or 'ubuntu' in tokens:
+        return {
+            'family': 'debian',
+            'id': distro_id or 'debian',
+            'pretty_name': pretty,
+            'pkg_format': 'deb',
+            'deps_cmd': (
+                'sudo apt update && sudo apt install -y build-essential pkg-config '
+                'libglib2.0-dev libpipewire-0.3-dev python3 python3-gi gir1.2-gtk-3.0 '
+                'gir1.2-ayatanaappindicator3-0.1 libnotify-bin'
+            ),
+            'crd_hint': (
+                'Install Google Chrome Remote Desktop (.deb) from '
+                'https://dl.google.com/linux/direct/chrome-remote-desktop_current_amd64.deb'
+            ),
+        }
+    if distro_id in ('fedora', 'rhel', 'centos', 'rocky', 'almalinux', 'nobara', 'bazzite') or 'fedora' in tokens or 'rhel' in tokens:
+        return {
+            'family': 'fedora',
+            'id': distro_id or 'fedora',
+            'pretty_name': pretty,
+            'pkg_format': 'rpm',
+            'deps_cmd': (
+                'sudo dnf install -y gcc pkgconf-pkg-config glib2-devel pipewire-devel '
+                'python3 python3-gobject gtk3 libayatana-appindicator-gtk3 libnotify'
+            ),
+            'crd_hint': 'Install the chrome-remote-desktop host package for your Fedora/RHEL system first.',
+        }
+    if distro_id in ('opensuse', 'opensuse-tumbleweed', 'opensuse-leap', 'sles') or 'suse' in tokens:
+        return {
+            'family': 'suse',
+            'id': distro_id or 'opensuse',
+            'pretty_name': pretty,
+            'pkg_format': 'rpm',
+            'deps_cmd': (
+                'sudo zypper install -y gcc pkg-config glib2-devel pipewire-devel '
+                'python3 python3-gobject gtk3 typelib-1_0-AyatanaAppIndicator3-0_1 libnotify-tools'
+            ),
+            'crd_hint': 'Install the chrome-remote-desktop host package for your openSUSE system first.',
+        }
+    return {
+        'family': 'linux',
+        'id': distro_id or 'linux',
+        'pretty_name': pretty,
+        'pkg_format': 'tarball',
+        'deps_cmd': 'Install gcc, pkg-config, glib2, pipewire, python3, PyGObject, GTK3, and libayatana-appindicator.',
+        'crd_hint': 'Install the Google chrome-remote-desktop host package first.',
+    }
+
+
+def detect_desktop(env=None):
+    """Detect whether the current desktop session is KDE Plasma, GNOME, or another Wayland DE."""
+    cur_env = env if env is not None else os.environ
+    raw = str(cur_env.get('XDG_CURRENT_DESKTOP', '') or '').strip()
+    if not raw and env is None:
+        try:
+            res = _userctl('show-environment', timeout=4)
+            for line in res.stdout.splitlines():
+                if line.startswith('XDG_CURRENT_DESKTOP='):
+                    raw = line.split('=', 1)[1].strip("'\" ")
+                    break
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    upper = raw.upper()
+    session_type = str(cur_env.get('XDG_SESSION_TYPE', '') or '').strip().lower()
+    if 'GNOME' in upper or cur_env.get('GNOME_DESKTOP_SESSION_ID'):
+        return {
+            'id': 'gnome',
+            'raw': raw or 'GNOME',
+            'label': 'GNOME Wayland',
+            'portal_name': 'GNOME',
+            'session_type': session_type or 'wayland',
+        }
+    if 'KDE' in upper or 'PLASMA' in upper or cur_env.get('KDE_FULL_SESSION'):
+        return {
+            'id': 'kde',
+            'raw': raw or 'KDE',
+            'label': 'KDE Plasma Wayland',
+            'portal_name': 'KDE',
+            'session_type': session_type or 'wayland',
+        }
+    return {
+        'id': 'wayland',
+        'raw': raw or 'Wayland',
+        'label': f'{raw} Wayland' if raw else 'Wayland Desktop',
+        'portal_name': raw or 'Wayland',
+        'session_type': session_type or 'wayland',
+    }
+
+
+def gnome_appindicator_enabled():
+    """Return True/False if on GNOME (whether AppIndicator Shell extension is enabled), else None."""
+    if detect_desktop()['id'] != 'gnome':
+        return None
+    if shutil.which('gnome-extensions'):
+        for ext in ('appindicatorsupport@rgcjonas.gmail.com', 'ubuntu-appindicators@ubuntu.com'):
+            try:
+                res = subprocess.run(
+                    ['gnome-extensions', 'info', ext],
+                    env=user_env(), capture_output=True, text=True, timeout=3,
+                )
+                if res.returncode == 0 and ('State: ACTIVE' in res.stdout or 'State: ENABLED' in res.stdout or 'Enabled: Yes' in res.stdout):
+                    return True
+            except (OSError, subprocess.SubprocessError):
+                continue
+    if shutil.which('gsettings'):
+        try:
+            res = subprocess.run(
+                ['gsettings', 'get', 'org.gnome.shell', 'enabled-extensions'],
+                env=user_env(), capture_output=True, text=True, timeout=3,
+            )
+            if res.returncode == 0 and ('appindicatorsupport@' in res.stdout or 'ubuntu-appindicators@' in res.stdout):
+                return True
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return False
+
+
+def detect_install_mode(module_dir=None):
+    """Identify how ChromeRemoteWayland was installed (user, appimage, or system package)."""
+    if os.environ.get('APPIMAGE'):
+        return 'appimage'
+    base = Path(module_dir) if module_dir else MODULE_DIR
+    try:
+        resolved = str(base.resolve())
+    except OSError:
+        resolved = str(base)
+    if resolved.startswith('/usr/') or resolved.startswith('/opt/'):
+        if shutil.which('pacman'):
+            r = subprocess.run(['pacman', '-Qo', resolved], capture_output=True, text=True)
+            if r.returncode == 0:
+                return 'system-pacman'
+        if shutil.which('dpkg'):
+            r = subprocess.run(['dpkg', '-S', resolved], capture_output=True, text=True)
+            if r.returncode == 0:
+                return 'system-deb'
+        if shutil.which('rpm'):
+            r = subprocess.run(['rpm', '-qf', resolved], capture_output=True, text=True)
+            if r.returncode == 0:
+                return 'system-rpm'
+        return 'system'
+    return 'user'
+
+
+def read_settings():
+    """Read host settings from state dir, falling back to legacy ~/.local/lib path."""
+    for path in (SETTINGS_FILE, LEGACY_SETTINGS_FILE, MODULE_DIR / 'settings.json'):
+        if not path.exists():
+            continue
+        try:
+            data = json.loads(path.read_text())
+            if isinstance(data, dict) and data.get('host_config') and data.get('host_id'):
+                return data
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def write_settings(host_config_path, host_id):
+    payload = json.dumps({'host_config': str(host_config_path), 'host_id': str(host_id)}) + '\n'
+    STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
+    atomic_write(SETTINGS_FILE, payload, mode=0o600)
+    # Mirror to legacy user lib path when present and writable for seamless upgrades
+    if DEST.exists() and os.access(DEST, os.W_OK):
+        try:
+            atomic_write(LEGACY_SETTINGS_FILE, payload, mode=0o600)
+        except OSError:
+            pass
+
+
+def clear_settings():
+    SETTINGS_FILE.unlink(missing_ok=True)
+    if DEST.exists() and os.access(DEST, os.W_OK):
+        LEGACY_SETTINGS_FILE.unlink(missing_ok=True)
+
+
 def find_host_configs():
     """Return list of valid (Path, metadata_dict) without exposing private keys."""
     if not CRD_CONFIG_DIR.exists():
@@ -106,14 +328,14 @@ def find_host_configs():
 def active_host_info():
     """Return dict describing the currently linked host registration, or None."""
     configs = find_host_configs()
-    if SETTINGS_FILE.exists():
+    settings = read_settings()
+    if settings:
         try:
-            settings = json.loads(SETTINGS_FILE.read_text())
             cfg_path = Path(settings.get('host_config', '')).resolve()
             for path, meta in configs:
                 if path == cfg_path and meta['host_id'] == settings.get('host_id'):
                     return {'path': str(path), **meta}
-        except (OSError, ValueError):
+        except OSError:
             pass
     if len(configs) == 1:
         path, meta = configs[0]
@@ -125,12 +347,11 @@ def parse_headless_command(raw_text):
     """Parse Google's remotedesktop.google.com/headless command into (code, redirect_url).
 
     Handles multi-line shell continuations, quotes, leading env vars (DISPLAY=),
-    and ignores Arch-broken --name=$(hostname) arguments.
+    and ignores broken --name=$(hostname) arguments on distros lacking hostname.
     """
     text = (raw_text or '').strip()
     if not text:
         raise ValueError('Paste the Debian Linux command from https://remotedesktop.google.com/headless.')
-    # Join shell line continuations before lexing
     text = re.sub(r'\\\r?\n', ' ', text)
     try:
         tokens = shlex.split(text)
@@ -155,7 +376,6 @@ def parse_headless_command(raw_text):
         i += 1
 
     if not code:
-        # Also allow pasting a bare Google OAuth authorization code (starts with 4/)
         if len(tokens) == 1 and tokens[0].startswith('4/') and len(tokens[0]) > 20:
             code = tokens[0]
         else:
@@ -172,7 +392,7 @@ def parse_headless_command(raw_text):
 def validate_registration_inputs(device_name, pin, pin_confirm):
     name = (device_name or '').strip()
     if not name or any(ord(c) < 32 for c in name):
-        raise ValueError('Enter a valid device name (e.g. archlinux).')
+        raise ValueError('Enter a valid device name (e.g. my-linux-pc).')
     if len(name) > 64:
         raise ValueError('Device name must be 64 characters or fewer.')
     if not pin or not pin.isdigit() or len(pin) < 6:
@@ -190,26 +410,43 @@ def _userctl(*args, timeout=20):
 
 
 def unit_state(unit):
-    active = _userctl('is-active', unit).stdout.strip() or 'unknown'
-    enabled = _userctl('is-enabled', unit).stdout.strip() or 'unknown'
-    return active, enabled
+    try:
+        active = _userctl('is-active', unit).stdout.strip() or 'unknown'
+        enabled = _userctl('is-enabled', unit).stdout.strip() or 'unknown'
+        return active, enabled
+    except (OSError, subprocess.SubprocessError):
+        return 'unknown', 'unknown'
+
+
+def parse_screencast_monitor_from_pw_dump(pw_objects):
+    """Extract active PipeWire screencast label for KDE KWin or GNOME Mutter."""
+    for obj in pw_objects or []:
+        props = obj.get('info', {}).get('props', {})
+        media = str(props.get('media.name', ''))
+        node_name = str(props.get('node.name', ''))
+        media_class = str(props.get('media.class', ''))
+        state = str(obj.get('info', {}).get('state', ''))
+        if state not in ('running', 'idle'):
+            continue
+        if media.startswith('kwin-screencast-'):
+            return media.removeprefix('kwin-screencast-')
+        if media.startswith('meta-screen-cast') or (node_name == 'gnome-shell' and 'Video' in media_class):
+            desc = str(props.get('node.description', '')).strip()
+            if desc and desc.lower() not in ('gnome-shell', 'meta-screen-cast-src'):
+                return desc
+            return 'GNOME Display'
+    return None
 
 
 def active_screencast_monitor():
-    """Return active PipeWire monitor name (e.g. 'DP-4') if streaming, else None."""
+    """Return active PipeWire monitor label (e.g. 'DP-4' or 'GNOME Display') if streaming."""
     try:
         res = subprocess.run(['pw-dump'], env=user_env(), capture_output=True, text=True, timeout=5)
         if res.returncode != 0:
             return None
-        for obj in json.loads(res.stdout):
-            props = obj.get('info', {}).get('props', {})
-            media = str(props.get('media.name', ''))
-            state = str(obj.get('info', {}).get('state', ''))
-            if media.startswith('kwin-screencast-') and state in ('running', 'idle'):
-                return media.removeprefix('kwin-screencast-')
+        return parse_screencast_monitor_from_pw_dump(json.loads(res.stdout))
     except (OSError, subprocess.SubprocessError, ValueError):
-        pass
-    return None
+        return None
 
 
 def read_watchdog_state():
@@ -220,7 +457,11 @@ def read_watchdog_state():
 
 
 def read_tray_prefs():
-    defaults = {'notify_connections': True}
+    defaults = {
+        'notify_connections': True,
+        'check_updates': True,
+        'notified_update_version': '',
+    }
     try:
         data = json.loads(TRAY_PREFS_FILE.read_text())
         if isinstance(data, dict):
@@ -233,6 +474,222 @@ def read_tray_prefs():
 def write_tray_prefs(prefs):
     STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
     atomic_write(TRAY_PREFS_FILE, json.dumps(prefs, indent=2) + '\n', mode=0o600)
+
+
+def parse_version(version_str):
+    """Parse semantic version string like 'v2.0.1' into a comparable integer tuple."""
+    clean = str(version_str or '').strip().lstrip('vV')
+    match = re.match(r'^(\d+)(?:\.(\d+))?(?:\.(\d+))?', clean)
+    if not match:
+        return (0, 0, 0)
+    return tuple(int(part or 0) for part in match.groups())
+
+
+def is_newer_version(latest, current=VERSION):
+    return parse_version(latest) > parse_version(current)
+
+
+def _fetch_redirect_tag(url, timeout=8):
+    req = urllib.request.Request(
+        url,
+        headers={'User-Agent': f'ChromeRemoteWayland/{VERSION}'},
+        method='HEAD',
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        final_url = resp.geturl()
+    tag = final_url.rstrip('/').rsplit('/', 1)[-1]
+    if not re.match(r'^v\d+\.\d+\.\d+', tag):
+        raise ValueError(f'Unexpected release tag in redirect: {tag}')
+    return tag, final_url
+
+
+def resolve_latest_release(preferred_source='github', timeout=8):
+    """Resolve latest release tag via GitHub/GitLab redirect (no API rate limits)."""
+    candidates = [
+        ('github', f'{GITHUB_URL}/releases/latest'),
+        ('gitlab', f'{GITLAB_URL}/-/releases/permalink/latest'),
+    ]
+    if preferred_source == 'gitlab':
+        candidates.reverse()
+
+    last_err = None
+    for source, url in candidates:
+        try:
+            tag, final_url = _fetch_redirect_tag(url, timeout=timeout)
+            return tag, source, final_url
+        except (OSError, ValueError, urllib.error.URLError) as err:
+            last_err = err
+    raise RuntimeError(f'Could not check for updates: {last_err}')
+
+
+def build_package_download_info(tag, source='github', install_mode=None):
+    """Return recommended release asset filename & URL for the current installation mode."""
+    ver = str(tag).lstrip('vV')
+    mode = install_mode or detect_install_mode()
+    if mode == 'system-pacman':
+        asset = f'ChromeRemoteWayland-{ver}-1-x86_64.pkg.tar.zst'
+    elif mode == 'system-deb':
+        asset = f'ChromeRemoteWayland_{ver}_amd64.deb'
+    elif mode == 'system-rpm':
+        asset = f'ChromeRemoteWayland-{ver}-1.x86_64.rpm'
+    elif mode == 'appimage':
+        asset = f'ChromeRemoteWayland-{ver}-x86_64.AppImage'
+    else:
+        asset = f'ChromeRemoteWayland-{ver}.tar.gz'
+
+    if source == 'gitlab':
+        base = f'{GITLAB_URL}/-/releases/{tag}/downloads'
+        rel_url = f'{GITLAB_URL}/-/releases/{tag}'
+    else:
+        base = f'{GITHUB_URL}/releases/download/{tag}'
+        rel_url = f'{GITHUB_URL}/releases/tag/{tag}'
+    return {
+        'asset': asset,
+        'download_url': f'{base}/{asset}',
+        'checksum_url': f'{base}/{asset}.sha256' if asset.endswith('.tar.gz') else f'{base}/SHA256SUMS.txt',
+        'release_url': rel_url,
+    }
+
+
+def read_cached_update_info():
+    try:
+        data = json.loads(UPDATE_CACHE_FILE.read_text())
+        if isinstance(data, dict) and data.get('latest_tag'):
+            data['current_version'] = VERSION
+            data['install_mode'] = detect_install_mode()
+            data['update_available'] = is_newer_version(data['latest_tag'], VERSION)
+            return data
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def check_for_updates(force=False, preferred_source='github', max_age_s=UPDATE_CACHE_TTL_S):
+    """Check whether a newer GitHub/GitLab release is available (with 6h local cache)."""
+    now = int(time.time())
+    if not force:
+        cached = read_cached_update_info()
+        if cached and (now - int(cached.get('checked_at', 0))) < max_age_s:
+            return cached
+
+    mode = detect_install_mode()
+    try:
+        tag, source, release_url = resolve_latest_release(preferred_source=preferred_source)
+        ver = tag.lstrip('vV')
+        pkg = build_package_download_info(tag, source=source, install_mode=mode)
+        result = {
+            'current_version': VERSION,
+            'latest_version': ver,
+            'latest_tag': tag,
+            'update_available': is_newer_version(tag, VERSION),
+            'release_url': release_url,
+            'source': source,
+            'install_mode': mode,
+            'package_asset': pkg['asset'],
+            'package_url': pkg['download_url'],
+            'checked_at': now,
+            'error': None,
+        }
+        STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
+        atomic_write(UPDATE_CACHE_FILE, json.dumps(result, indent=2) + '\n', mode=0o600)
+        return result
+    except Exception as exc:  # noqa: BLE001
+        return {
+            'current_version': VERSION,
+            'latest_version': VERSION,
+            'latest_tag': f'v{VERSION}',
+            'update_available': False,
+            'release_url': f'{GITHUB_URL}/releases',
+            'source': preferred_source,
+            'install_mode': mode,
+            'package_asset': '',
+            'package_url': '',
+            'checked_at': now,
+            'error': str(exc),
+        }
+
+
+def _download_file(url, dest_path, timeout=60):
+    req = urllib.request.Request(url, headers={'User-Agent': f'ChromeRemoteWayland/{VERSION}'})
+    with urllib.request.urlopen(req, timeout=timeout) as resp, open(dest_path, 'wb') as out:
+        shutil.copyfileobj(resp, out)
+
+
+def verify_sha256_file(archive_path, checksum_text):
+    expected = None
+    target_name = archive_path.name
+    for line in checksum_text.splitlines():
+        parts = line.strip().split()
+        if len(parts) >= 2 and (parts[-1].lstrip('*') == target_name or len(checksum_text.splitlines()) == 1):
+            expected = parts[0].lower()
+            break
+    if not expected or not re.match(r'^[0-9a-f]{64}$', expected):
+        raise RuntimeError('Invalid SHA-256 checksum file format.')
+    digest = hashlib.sha256()
+    with open(archive_path, 'rb') as handle:
+        for chunk in iter(lambda: handle.read(65536), b''):
+            digest.update(chunk)
+    actual = digest.hexdigest().lower()
+    if actual != expected:
+        raise RuntimeError(f'SHA-256 mismatch for {target_name} (expected {expected[:12]}..., got {actual[:12]}...).')
+
+
+def _safe_extract_tar(tar_path, dest_dir):
+    base = Path(dest_dir).resolve()
+    with tarfile.open(tar_path, 'r:gz') as tf:
+        for member in tf.getmembers():
+            target = (base / member.name).resolve()
+            if not str(target).startswith(str(base) + os.sep) and target != base:
+                raise RuntimeError(f'Unsafe path in release archive: {member.name}')
+        tf.extractall(base)
+
+
+def apply_user_update(tag, source='github', restart_host=False):
+    """Download, verify SHA-256, and apply an in-place update for user installations.
+
+    When restart_host=False (recommended while connected remotely), updates files
+    and restarts only the tray service so an active remote session is NOT dropped.
+    """
+    mode = detect_install_mode()
+    if mode.startswith('system'):
+        raise RuntimeError(
+            f'ChromeRemoteWayland is managed by your system package manager ({mode}). '
+            'Download the new package from the release page and upgrade via pacman/apt/dnf.'
+        )
+
+    ver = str(tag).lstrip('vV')
+    if not re.match(r'^\d+\.\d+\.\d+', ver):
+        raise ValueError(f'Invalid release tag: {tag}')
+
+    tar_name = f'ChromeRemoteWayland-{ver}.tar.gz'
+    if source == 'gitlab':
+        base_url = f'{GITLAB_URL}/-/releases/{tag}/downloads'
+    else:
+        base_url = f'{GITHUB_URL}/releases/download/{tag}'
+
+    with tempfile.TemporaryDirectory(prefix='crd-wayland-update-') as tmp:
+        tmp_path = Path(tmp)
+        tar_path = tmp_path / tar_name
+        sha_path = tmp_path / f'{tar_name}.sha256'
+        _download_file(f'{base_url}/{tar_name}', tar_path)
+        _download_file(f'{base_url}/{tar_name}.sha256', sha_path)
+        verify_sha256_file(tar_path, sha_path.read_text())
+        _safe_extract_tar(tar_path, tmp_path)
+
+        src_dir = tmp_path / f'ChromeRemoteWayland-{ver}'
+        installer = src_dir / 'install.py'
+        if not installer.exists():
+            raise RuntimeError('Release archive did not contain install.py.')
+
+        cmd = [sys.executable, str(installer), '--allow-unregistered', '--force-desktop']
+        if not restart_host:
+            cmd.append('--skip-host-restart')
+        res = subprocess.run(cmd, env=user_env(), capture_output=True, text=True, timeout=180)
+        if res.returncode != 0:
+            detail = (res.stderr or res.stdout or '').strip()
+            raise RuntimeError(f'Update installation failed:\n{detail}')
+
+    return {'updated_to': ver, 'restarted_host': restart_host}
 
 
 def parse_connected_clients(log_entries):
@@ -288,7 +745,10 @@ def parse_connected_clients(log_entries):
 
 def get_connected_clients():
     """Inspect the active host invocation journal to list currently connected clients."""
-    inv = _userctl('show', HOST_UNIT, '-p', 'InvocationID', '--value').stdout.strip()
+    try:
+        inv = _userctl('show', HOST_UNIT, '-p', 'InvocationID', '--value').stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return [], None
     if not inv:
         return [], None
     try:
@@ -328,14 +788,18 @@ def get_connected_clients():
 
 
 def get_status_snapshot():
-    """Collect a complete, thread-safe status snapshot for the tray icon and CLI."""
+    """Collect a complete, thread-safe status snapshot for the tray icon, window, and CLI."""
     pkg_ok = crd_package_installed()
     host = active_host_info()
+    desktop = detect_desktop()
+    distro = detect_distro()
+    install_mode = detect_install_mode()
     host_active, host_enabled = unit_state(HOST_UNIT)
     wd_active, wd_enabled = unit_state(WATCHDOG_TIMER)
     tray_active, tray_enabled = unit_state(TRAY_UNIT)
     wd_state = read_watchdog_state()
     prefs = read_tray_prefs()
+    update_info = read_cached_update_info()
     paused = PAUSED_FILE.exists()
     monitor = active_screencast_monitor() if host_active == 'active' else None
     clients, last_denied = get_connected_clients() if host_active == 'active' else ([], None)
@@ -351,7 +815,7 @@ def get_status_snapshot():
         wd_reason = wd_state.get('last_reason', '')
         if 'waiting for initial user portal approval' in wd_reason or not has_token:
             level = 'warn'
-            headline = f'Waiting for KDE screen-share approval — {host["host_name"]}'
+            headline = f'Waiting for {desktop["portal_name"]} screen-share approval — {host["host_name"]}'
         elif wd_state.get('last_status') in ('cooldown', 'storm-guard'):
             level = 'warn'
             headline = f'Recovering — {host["host_name"]}'
@@ -373,26 +837,43 @@ def get_status_snapshot():
         headline = f'Stopped{suffix} — {host["host_name"]}'
 
     return {
+        'version': VERSION,
         'level': level,
         'headline': headline,
+        'desktop': desktop,
+        'distro': distro,
+        'install_mode': install_mode,
         'pkg_installed': pkg_ok,
         'host': host,
         'host_active': host_active,
         'host_enabled': host_enabled == 'enabled',
         'watchdog_active': wd_active == 'active',
         'watchdog_enabled': wd_enabled == 'enabled',
+        'tray_active': tray_active == 'active',
         'tray_enabled': tray_enabled == 'enabled',
         'paused_by_user': paused,
         'monitor': monitor,
         'connected_clients': clients,
         'last_denied': last_denied,
         'notify_connections': bool(prefs.get('notify_connections', True)),
+        'check_updates': bool(prefs.get('check_updates', True)),
+        'update_info': update_info,
         'has_portal_token': has_token,
         'watchdog_state': wd_state,
     }
 
 
+def ensure_settings_for_active_host():
+    """Ensure settings.json exists when a single host#*.json is already registered (e.g. system packages)."""
+    if read_settings():
+        return
+    host = active_host_info()
+    if host:
+        write_settings(host['path'], host['host_id'])
+
+
 def start_host():
+    ensure_settings_for_active_host()
     STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
     PAUSED_FILE.unlink(missing_ok=True)
     res = _userctl('start', HOST_UNIT, timeout=30)
@@ -409,6 +890,7 @@ def stop_host():
 
 
 def restart_host():
+    ensure_settings_for_active_host()
     STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
     PAUSED_FILE.unlink(missing_ok=True)
     res = _userctl('restart', HOST_UNIT, timeout=45)
@@ -471,15 +953,15 @@ def disable_legacy_system_service():
 def register_host(headless_command, device_name, pin, pin_confirm, replace_existing=True):
     """Register (or switch Google account for) this machine and activate Wayland CRD."""
     if not crd_package_installed():
+        distro = detect_distro()
         raise RuntimeError(
             'The chrome-remote-desktop host package is not installed yet.\n'
-            'Install it on Arch Linux first (e.g. from AUR: chrome-remote-desktop).'
+            + distro['crd_hint']
         )
 
     code, redirect_url = parse_headless_command(headless_command)
     clean_name = validate_registration_inputs(device_name, pin, pin_confirm)
 
-    # Pause Wayland service while replacing registration so watchdog won't interfere
     stop_host()
 
     CRD_CONFIG_DIR.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -491,7 +973,6 @@ def register_host(headless_command, device_name, pin, pin_confirm, replace_exist
             backup_files.append((old_path, bak))
 
     env = user_env()
-    # Keep DISPLAY if available so Google's start-host uses pkexec instead of headless sudo
     if not env.get('DISPLAY') and Path('/tmp/.X11-unix/X0').exists():
         env['DISPLAY'] = ':0'
 
@@ -512,7 +993,6 @@ def register_host(headless_command, device_name, pin, pin_confirm, replace_exist
 
     configs = find_host_configs()
     if len(configs) != 1:
-        # Restore previous config on failure so user isn't left broken
         for orig, bak in backup_files:
             if bak.exists() and not orig.exists():
                 bak.replace(orig)
@@ -520,23 +1000,13 @@ def register_host(headless_command, device_name, pin, pin_confirm, replace_exist
         tail = '\n'.join(detail.splitlines()[-6:]) if detail else f'start-host exited with code {proc.returncode}'
         raise RuntimeError(f'Google host registration failed.\n\n{tail}')
 
-    # Registration succeeded — discard old backups
     for _, bak in backup_files:
         bak.unlink(missing_ok=True)
 
     new_path, new_meta = configs[0]
-
-    # Stop/disable legacy X11 service that start-host may have started
     disable_legacy_system_service()
+    write_settings(new_path, new_meta['host_id'])
 
-    # Point ChromeRemoteWayland at the new host config
-    atomic_write(
-        SETTINGS_FILE,
-        json.dumps({'host_config': str(new_path), 'host_id': new_meta['host_id']}) + '\n',
-        mode=0o600,
-    )
-
-    # Enable & start Wayland service and watchdog
     _userctl('enable', HOST_UNIT)
     restart_host()
     if unit_state(WATCHDOG_TIMER)[1] == 'enabled':
@@ -553,7 +1023,7 @@ def remove_registration(clear_portal_token=False):
             for path in CRD_CONFIG_DIR.glob(pattern):
                 path.unlink(missing_ok=True)
                 removed += 1
-    SETTINGS_FILE.unlink(missing_ok=True)
+    clear_settings()
     if clear_portal_token:
         TOKEN_FILE.unlink(missing_ok=True)
     return removed

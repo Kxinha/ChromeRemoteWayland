@@ -1,0 +1,20 @@
+post_install() {
+    cat <<'EOF'
+==> ChromeRemoteWayland installed!
+==> Next steps (run as your normal KDE/GNOME desktop user, NOT root):
+    1. Ensure Google's chrome-remote-desktop package is installed (AUR: chrome-remote-desktop).
+    2. Enable services:  chrome-remote-wayland enable
+    3. Open GUI / setup: chrome-remote-wayland window
+       (or launch "ChromeRemoteWayland" from your desktop application menu)
+EOF
+}
+
+post_upgrade() {
+    cat <<'EOF'
+==> ChromeRemoteWayland upgraded!
+==> Run as your desktop user to reload user units:
+    systemctl --user daemon-reload
+    systemctl --user restart crd-wayland-tray.service
+    (Restart app-local.crd.WaylandMonitor.service when not in an active remote session.)
+EOF
+}

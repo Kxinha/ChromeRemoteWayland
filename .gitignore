@@ -5,6 +5,10 @@ __pycache__/
 .pytest_cache/
 dist/
 *.tar.gz
+*.pkg.tar.zst
+*.deb
+*.rpm
+*.AppImage
 settings.json
 host#*.json
 portal-token
@@ -12,3 +16,4 @@ watchdog-state.json
 previous-system-service.json
 paused-by-user
 tray-prefs.json
+update-cache.json

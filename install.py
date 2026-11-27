@@ -1,5 +1,8 @@
 #!/usr/bin/python3
-"""Per-user installation for ChromeRemoteWayland; no credentials are distributed or modified.
+"""Per-user installation for ChromeRemoteWayland on KDE Plasma & GNOME Wayland.
+
+Supports Arch Linux, Debian/Ubuntu, Fedora/RHEL, openSUSE, and generic Linux.
+No Google credentials or binaries are distributed or modified.
 
 Originally based on Nyvrane/crd-wayland-monitor (MIT License).
 """
@@ -18,6 +21,7 @@ import time
 SOURCE = Path(__file__).resolve().parent
 HOME = Path.home()
 DEST = HOME / '.local/lib/crd-wayland-monitor'
+BIN_DIR = HOME / '.local/bin'
 STATE = Path(os.environ.get('XDG_STATE_HOME', str(HOME / '.local/state'))) / 'crd-wayland-monitor'
 CONFIG = Path(os.environ.get('XDG_CONFIG_HOME', str(HOME / '.config')))
 DATA = Path(os.environ.get('XDG_DATA_HOME', str(HOME / '.local/share')))
@@ -53,6 +57,27 @@ def atomic_write(path, content, mode=0o600):
     tmp.replace(path)
 
 
+def distro_deps_hint():
+    info = {}
+    try:
+        for line in Path('/etc/os-release').read_text(errors='replace').splitlines():
+            if '=' in line and not line.startswith('#'):
+                k, v = line.split('=', 1)
+                info[k] = v.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    tokens = {info.get('ID', '').lower(), *info.get('ID_LIKE', '').lower().split()}
+    if 'arch' in tokens:
+        return 'sudo pacman -S --needed base-devel glib2 pipewire python pkgconf python-gobject gtk3 libayatana-appindicator libnotify'
+    if 'debian' in tokens or 'ubuntu' in tokens:
+        return 'sudo apt install -y build-essential pkg-config libglib2.0-dev libpipewire-0.3-dev python3 python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 libnotify-bin'
+    if 'fedora' in tokens or 'rhel' in tokens:
+        return 'sudo dnf install -y gcc pkgconf-pkg-config glib2-devel pipewire-devel python3 python3-gobject gtk3 libayatana-appindicator-gtk3 libnotify'
+    if 'suse' in tokens:
+        return 'sudo zypper install -y gcc pkg-config glib2-devel pipewire-devel python3 python3-gobject gtk3 typelib-1_0-AyatanaAppIndicator3-0_1 libnotify-tools'
+    return 'Install gcc, pkg-config, glib2-devel, pipewire-devel, python3, PyGObject, GTK3, and libayatana-appindicator'
+
+
 def find_host_configs(argument=None):
     paths = [Path(argument).expanduser()] if argument else sorted((HOME / '.config/chrome-remote-desktop').glob('host#*.json'))
     valid = []
@@ -71,10 +96,20 @@ def host_config(argument):
     if len(valid) != 1:
         sys.exit(
             'One existing CRD registration is required. Register through '
-            'https://remotedesktop.google.com/headless first (or use the tray wizard); '
-            'for multiple registrations use --host-config PATH.'
+            'https://remotedesktop.google.com/headless first (or use --allow-unregistered '
+            'to open the guided tray wizard); for multiple registrations use --host-config PATH.'
         )
     return valid[0]
+
+
+def can_compile():
+    if not (shutil.which('cc') and shutil.which('pkg-config')):
+        return False
+    check = subprocess.run(
+        ['pkg-config', '--exists', 'gio-unix-2.0', 'libpipewire-0.3'],
+        env=ENV, capture_output=True,
+    )
+    return check.returncode == 0
 
 
 def build(output):
@@ -88,33 +123,50 @@ def build(output):
     ])
 
 
-def verify_requirements(require_crd_binary=True):
+def verify_requirements(require_crd_binary=True, force_desktop=False, prebuilt_so=None):
     if os.geteuid() == 0:
         sys.exit('Run as the desktop user, not root.')
-    if not Path('/etc/arch-release').exists():
-        sys.exit('This installer currently targets Arch Linux and Arch derivatives.')
-    if 'KDE' not in ENV.get('XDG_CURRENT_DESKTOP', '').upper() or ENV.get('XDG_SESSION_TYPE') != 'wayland':
-        sys.exit('Run from the existing KDE Plasma Wayland desktop session.')
-    missing = [name for name in ('cc', 'pkg-config', 'systemctl', 'busctl') if not shutil.which(name)]
+
+    if not force_desktop:
+        desktop = ENV.get('XDG_CURRENT_DESKTOP', '').upper()
+        session = ENV.get('XDG_SESSION_TYPE', '').lower()
+        is_supported_de = ('KDE' in desktop or 'PLASMA' in desktop or 'GNOME' in desktop)
+        if not is_supported_de or session != 'wayland':
+            sys.exit(
+                'Run from an active KDE Plasma Wayland or GNOME Wayland desktop session '
+                '(or pass --force-desktop to override).'
+            )
+
+    need_tools = ['systemctl']
+    if not force_desktop:
+        need_tools.append('busctl')
+    if not (prebuilt_so and Path(prebuilt_so).is_file()):
+        need_tools.extend(['cc', 'pkg-config'])
+    missing = [name for name in need_tools if not shutil.which(name)]
     if missing:
-        sys.exit('Missing: ' + ', '.join(missing) + '. Install dependencies first: sudo pacman -S --needed base-devel glib2 pipewire python pkgconf')
+        sys.exit('Missing: ' + ', '.join(missing) + '. Install dependencies first:\n  ' + distro_deps_hint())
+
     if require_crd_binary and not Path('/opt/google/chrome-remote-desktop/chrome-remote-desktop-host').exists():
-        sys.exit('Install the chrome-remote-desktop host package first (AUR: chrome-remote-desktop). Google binaries are not bundled.')
-    result = run([
-        'busctl', '--user', 'get-property', 'org.freedesktop.portal.Desktop',
-        '/org/freedesktop/portal/desktop', 'org.freedesktop.portal.RemoteDesktop', 'version',
-    ], capture_output=True, text=True)
-    if int(result.stdout.split()[-1]) < 2:
-        sys.exit('RemoteDesktop portal version 2 or newer is required.')
+        sys.exit(
+            'Install the chrome-remote-desktop host package first '
+            '(AUR chrome-remote-desktop on Arch, or Google .deb on Debian/Ubuntu). '
+            'Google binaries are not bundled.'
+        )
+
+    if not force_desktop:
+        result = run([
+            'busctl', '--user', 'get-property', 'org.freedesktop.portal.Desktop',
+            '/org/freedesktop/portal/desktop', 'org.freedesktop.portal.RemoteDesktop', 'version',
+        ], capture_output=True, text=True)
+        if int(result.stdout.split()[-1]) < 2:
+            sys.exit('RemoteDesktop portal version 2 or newer is required (xdg-desktop-portal-kde or xdg-desktop-portal-gnome).')
 
 
 def tray_dependencies_available():
     check = subprocess.run(
         [
             sys.executable, '-c',
-            'import gi; gi.require_version("Gtk", "3.0"); '
-            'from gi.repository import Gtk; '
-            'exec("try:\\n gi.require_version(\'AyatanaAppIndicator3\', \'0.1\')\\nexcept Exception:\\n gi.require_version(\'AppIndicator3\', \'0.1\')")',
+            'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk',
         ],
         capture_output=True, text=True,
     )
@@ -142,43 +194,73 @@ def install_icons():
         return
     dst_icons = DEST / 'icons'
     dst_icons.mkdir(parents=True, mode=0o755, exist_ok=True)
+    hicolor = DATA / 'icons/hicolor/scalable/apps'
+    hicolor.mkdir(parents=True, mode=0o755, exist_ok=True)
     for icon in sorted(src_icons.glob('*.svg')):
-        atomic_write(dst_icons / icon.name, icon.read_bytes(), 0o644)
+        data = icon.read_bytes()
+        atomic_write(dst_icons / icon.name, data, 0o644)
+        atomic_write(hicolor / icon.name, data, 0o644)
+
+
+def install_cli_shim():
+    if not (SOURCE / 'cli.py').exists():
+        return
+    shim = (
+        '#!/bin/sh\n'
+        'exec /usr/bin/python3 "$HOME/.local/lib/crd-wayland-monitor/cli.py" "$@"\n'
+    )
+    try:
+        BIN_DIR.mkdir(parents=True, exist_ok=True)
+        atomic_write(BIN_DIR / 'chrome-remote-wayland', shim, 0o755)
+    except OSError:
+        pass
 
 
 def install(args):
     no_tray = getattr(args, 'no_tray', False)
     allow_unregistered = getattr(args, 'allow_unregistered', False)
+    force_desktop = getattr(args, 'force_desktop', False)
+    skip_host_restart = getattr(args, 'skip_host_restart', False)
+    prebuilt_arg = getattr(args, 'prebuilt_so', None)
+
+    prebuilt_so = Path(prebuilt_arg) if prebuilt_arg else (SOURCE / 'portal-monitor.so' if (SOURCE / 'portal-monitor.so').is_file() else None)
 
     configs = find_host_configs(args.host_config)
     if args.host_config or len(configs) > 1:
-        verify_requirements(require_crd_binary=True)
+        verify_requirements(require_crd_binary=True, force_desktop=force_desktop, prebuilt_so=prebuilt_so)
         config, data = host_config(args.host_config)
     elif len(configs) == 1:
-        verify_requirements(require_crd_binary=True)
+        verify_requirements(require_crd_binary=True, force_desktop=force_desktop, prebuilt_so=prebuilt_so)
         config, data = configs[0]
     elif allow_unregistered:
-        verify_requirements(require_crd_binary=False)
+        verify_requirements(require_crd_binary=False, force_desktop=force_desktop, prebuilt_so=prebuilt_so)
         config, data = None, None
     else:
-        verify_requirements(require_crd_binary=True)
-        host_config(args.host_config)  # exits with guidance
+        verify_requirements(require_crd_binary=True, force_desktop=force_desktop, prebuilt_so=prebuilt_so)
+        host_config(args.host_config)
         return
 
     with tempfile.TemporaryDirectory(prefix='crd-wayland-build-') as temp:
         library = Path(temp) / 'portal-monitor.so'
-        build(library)
+        if prebuilt_so and prebuilt_so.is_file() and not can_compile():
+            shutil.copy2(prebuilt_so, library)
+        else:
+            build(library)
+
         STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
         DEST.mkdir(parents=True, mode=0o700, exist_ok=True)
-        for name in ('launch.py', 'watchdog.py', 'host_manager.py', 'tray.py', 'portal-monitor.c'):
+        for name in ('launch.py', 'watchdog.py', 'host_manager.py', 'tray.py', 'cli.py', 'portal-monitor.c'):
             src = SOURCE / name
             if src.exists():
                 atomic_write(DEST / name, src.read_bytes(), 0o700 if name.endswith('.py') else 0o600)
         atomic_write(DEST / 'portal-monitor.so', library.read_bytes(), 0o700)
         install_icons()
+        install_cli_shim()
 
     if config and data:
-        atomic_write(DEST / 'settings.json', json.dumps({'host_config': str(config), 'host_id': data['host_id']}) + '\n')
+        payload = json.dumps({'host_config': str(config), 'host_id': data['host_id']}) + '\n'
+        atomic_write(STATE / 'settings.json', payload, 0o600)
+        atomic_write(DEST / 'settings.json', payload, 0o600)
 
     for unit_name in (UNIT, WATCHDOG_UNIT, WATCHDOG_TIMER, TRAY_UNIT):
         src = SOURCE / unit_name
@@ -192,16 +274,19 @@ def install(args):
 
     userctl('daemon-reload')
     if shutil.which('update-desktop-database'):
-        run(['update-desktop-database', str(DATA / 'applications')])
+        subprocess.run(['update-desktop-database', str(DATA / 'applications')], env=ENV, check=False)
 
     if config and data:
         stop_previous_system_host()
         try:
-            userctl('enable', UNIT)
-            userctl('restart', UNIT)
-            userctl('enable', '--now', WATCHDOG_TIMER)
-            time.sleep(2)
-            userctl('is-active', '--quiet', UNIT)
+            userctl('reenable', UNIT)
+            if not skip_host_restart:
+                userctl('restart', UNIT)
+            userctl('reenable', WATCHDOG_TIMER)
+            userctl('start', WATCHDOG_TIMER)
+            if not skip_host_restart:
+                time.sleep(2)
+                userctl('is-active', '--quiet', UNIT)
         except subprocess.CalledProcessError:
             print('Installation did not finish. Use ./install.sh --uninstall --restore-previous to restore the earlier system service.', file=sys.stderr)
             raise
@@ -210,22 +295,25 @@ def install(args):
     if not no_tray and (SOURCE / TRAY_UNIT).exists():
         if tray_dependencies_available():
             try:
-                userctl('enable', TRAY_UNIT)
+                userctl('reenable', TRAY_UNIT)
                 userctl('restart', TRAY_UNIT)
                 tray_started = True
             except subprocess.CalledProcessError:
                 print('Note: tray service could not be started automatically.', file=sys.stderr)
         else:
             print(
-                'Note: optional tray dependencies missing. Install python-gobject gtk3 libayatana-appindicator '
-                'to enable the system tray icon.',
+                'Note: optional GTK3 tray dependencies missing. Install them to enable the GUI/tray:\n  '
+                + distro_deps_hint(),
                 file=sys.stderr,
             )
 
     if config and data:
-        print('Installed. Approve the first physical-screen sharing prompt if shown. Future starts reuse that permission. Google account authentication is unchanged.')
+        if skip_host_restart:
+            print('Updated ChromeRemoteWayland files and tray without restarting the active remote host service.')
+        else:
+            print('Installed. Approve the first physical-screen sharing prompt if shown. Future starts reuse that permission. Google account authentication is unchanged.')
     else:
-        print('Installed core helper, watchdog, and tray icon. Open the tray icon -> "Register / Switch Google Account..." to link your Google account.')
+        print('Installed core helper, watchdog, and tray icon. Open ChromeRemoteWayland -> "Register / Switch Google Account..." to link your Google account.')
         if tray_started:
             subprocess.Popen([sys.executable, str(DEST / 'tray.py'), '--setup'], env=ENV)
 
@@ -243,6 +331,7 @@ def uninstall(args):
         CONFIG / 'systemd/user' / TRAY_UNIT,
         DATA / 'applications' / APP,
         DATA / 'applications' / TRAY_APP,
+        BIN_DIR / 'chrome-remote-wayland',
     ):
         path.unlink(missing_ok=True)
     userctl('daemon-reload')
@@ -262,6 +351,9 @@ def main():
     parser.add_argument('--host-config', help='Explicit path to a Chrome Remote Desktop host#*.json file.')
     parser.add_argument('--allow-unregistered', action='store_true', help='Install helper and tray wizard before registering with Google.')
     parser.add_argument('--no-tray', action='store_true', help='Skip enabling/starting the system tray icon.')
+    parser.add_argument('--force-desktop', action='store_true', help='Skip desktop environment / portal runtime check.')
+    parser.add_argument('--skip-host-restart', action='store_true', help='Update files without restarting the running remote host service.')
+    parser.add_argument('--prebuilt-so', help='Path to a precompiled portal-monitor.so (used if gcc/headers are unavailable).')
     parser.add_argument('--uninstall', action='store_true', help='Disable and remove installed user services and desktop entries.')
     parser.add_argument('--restore-previous', action='store_true', help='Restore previous system CRD service state on uninstall.')
     parser.add_argument('--status', action='store_true', help='Show status of host service, watchdog timer, and tray icon.')
