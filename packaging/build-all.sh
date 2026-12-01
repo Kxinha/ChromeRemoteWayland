@@ -56,7 +56,7 @@ echo ">>> [1/4] Arch Linux (.pkg.tar.zst) in archlinux:latest..."
         echo 'ARCH PACKAGE BUILD + INSTALL + VERIFY: PASSED'
     "
 
-# 3. Debian Bookworm (.deb) + AppImage build + clean apt install + headless C tray & GTK3 GUI smoke tests
+# 3. Debian Bookworm (.deb) + AppImage build + clean apt install + headless C tray & Qt 6 GUI smoke tests
 echo ">>> [2/4 & 3/4] Debian/Ubuntu (.deb) + AppImage in debian:bookworm..."
 "$CONTAINER_TOOL" run --rm \
     -v "${OUT_DIR}:/out:Z" \
@@ -67,13 +67,13 @@ echo ">>> [2/4 & 3/4] Debian/Ubuntu (.deb) + AppImage in debian:bookworm..."
         apt-get update -qq
         apt-get install -y -qq --no-install-recommends \
             ca-certificates curl gcc libc6-dev pkg-config libglib2.0-dev libpipewire-0.3-dev libsystemd-dev \
-            python3 python3-gi gir1.2-gtk-3.0 \
-            squashfs-tools desktop-file-utils xvfb xauth dbus-x11
+            python3 python3-pyqt6 \
+            squashfs-tools desktop-file-utils dbus-x11
         WORK=/tmp/build-src
         mkdir -p \"\$WORK\"
         tar -xzf /out/ChromeRemoteWayland-${VERSION}.tar.gz -C \"\$WORK\"
         SRC_TREE=\"\$WORK/ChromeRemoteWayland-${VERSION}\"
-        python3 \"\$SRC_TREE/run_checks.py\"
+        QT_QPA_PLATFORM=offscreen python3 \"\$SRC_TREE/run_checks.py\"
         sh \"\$SRC_TREE/packaging/debian/build-deb.sh\" \"\$SRC_TREE\" \"${VERSION}\" /out
         sh \"\$SRC_TREE/packaging/appimage/build-appimage.sh\" \"\$SRC_TREE\" \"${VERSION}\" /out
         apt-get install -y -qq \"/out/ChromeRemoteWayland_${VERSION}_amd64.deb\"
@@ -98,24 +98,25 @@ echo ">>> [2/4 & 3/4] Debian/Ubuntu (.deb) + AppImage in debian:bookworm..."
             wait \$PID || true
             echo \"HEADLESS C CRD-TRAY DBUS SMOKE TEST: PASSED\"
         '
-        # Headless GTK3 ControlWindow + UpdateDialog smoke test under isolated Xvfb (NO AppIndicator needed!)
-        xvfb-run -a dbus-run-session -- python3 -c '
+        # Headless Qt 6 ControlWindow + UpdateDialog smoke test (offscreen QPA)
+        QT_QPA_PLATFORM=offscreen dbus-run-session -- python3 -c '
 import os, sys
 os.environ[\"XDG_CURRENT_DESKTOP\"] = \"GNOME\"
 sys.path.insert(0, \"/usr/lib/chrome-remote-wayland\")
 import tray, host_manager as hm
-from gi.repository import GLib, Gtk
-app = tray.TrayApp(open_window_on_start=True, enable_indicator=False)
+qapp = tray.ensure_qapplication()
+ctrl = tray.TrayApp(open_window_on_start=True, enable_indicator=False)
 upd = tray.UpdateDialog(snapshot=hm.get_status_snapshot(), initial_info={
     \"current_version\": hm.VERSION, \"latest_version\": \"9.9.9\", \"latest_tag\": \"v9.9.9\",
     \"update_available\": True, \"source\": \"github\", \"install_mode\": \"system-deb\",
     \"package_asset\": \"ChromeRemoteWayland_9.9.9_amd64.deb\", \"release_url\": hm.GITHUB_URL, \"error\": None
 })
-GLib.timeout_add(400, lambda: (upd.destroy(), Gtk.main_quit(), False)[2])
-Gtk.main()
-print(\"HEADLESS GTK3 GNOME WINDOW + UPDATE DIALOG: PASSED\")
+upd.show()
+tray.QTimer.singleShot(300, lambda: (upd.close(), qapp.quit()))
+qapp.exec()
+print(\"HEADLESS QT6 CONTROL WINDOW + UPDATE DIALOG: PASSED\")
 '
-        echo 'DEBIAN .DEB + APPIMAGE + C TRAY + GUI SMOKE TEST: PASSED'
+        echo 'DEBIAN .DEB + APPIMAGE + C TRAY + QT6 GUI SMOKE TEST: PASSED'
     "
 
 # 4. Fedora (.rpm) build + clean dnf install + AppImage cross-distro verify

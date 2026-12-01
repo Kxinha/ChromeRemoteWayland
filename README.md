@@ -1,6 +1,6 @@
 # ChromeRemoteWayland
 
-Share your **existing KDE Plasma Wayland or GNOME Wayland desktop** through **Google Chrome Remote Desktop** — without RDP, without open ports, without separate virtual X11 sessions, and with full **multi-monitor deadlock protection**, **PipeWire resize protection**, **automatic PipeWire remote audio routing**, a **self-healing watchdog**, **live remote client presence**, **built-in software updates**, and an **ultra-light native C tray daemon (`~3–5 MiB RAM`, `0.00% idle CPU`)** with an on-demand GTK3 Control Center.
+Share your **existing KDE Plasma Wayland or GNOME Wayland desktop** through **Google Chrome Remote Desktop** — without RDP, without open ports, without separate virtual X11 sessions, and with full **multi-monitor deadlock protection**, **PipeWire resize protection**, **automatic PipeWire remote audio routing**, a **self-healing watchdog**, **live remote client presence**, **built-in software updates**, and an **ultra-light native C tray daemon (`~3–5 MiB RAM`, `0.00% idle CPU`)** with an on-demand **Qt 6 Control Center**.
 
 > **Attribution:** This project builds upon the MIT-licensed
 > [Nyvrane/crd-wayland-monitor](https://github.com/Nyvrane/crd-wayland-monitor)
@@ -25,7 +25,7 @@ curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/boo
 curl -fsSL https://gitlab.com/kxinha/ChromeRemoteWayland/-/raw/main/bootstrap.sh | CRD_SOURCE=gitlab sh
 ```
 
-`bootstrap.sh` downloads the latest release tarball, verifies its **SHA-256 checksum**, compiles `portal-monitor.so`, and sets up the Wayland host, self-healing watchdog, and GTK3 Tray / Control Center.
+`bootstrap.sh` downloads the latest release tarball, verifies its **SHA-256 checksum**, compiles `portal-monitor.so`, and sets up the Wayland host, self-healing watchdog, native C system tray, and Qt 6 Control Center.
 - **Already registered with Google?** Upgrades in-place while preserving your registration and saved screen-sharing permission.
 - **First-time setup (not registered yet)?** Automatically opens the guided **Register / Switch Google Account** wizard.
 
@@ -40,7 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/boo
 curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | sh -s -- --no-tray
 
 # Pin a specific release version
-curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | CRD_VERSION=v2.1.1 sh
+curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | CRD_VERSION=v2.2.0 sh
 
 # Uninstall user services (and optionally restore the legacy X11 service)
 curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | sh -s -- --uninstall --restore-previous
@@ -57,30 +57,30 @@ Prebuilt packages for every release are published on both **[GitHub Releases](ht
 ### Arch Linux / CachyOS / EndeavourOS / Manjaro (`.pkg.tar.zst` / pacman)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.1.1/ChromeRemoteWayland-2.1.1-1-x86_64.pkg.tar.zst
-sudo pacman -U ChromeRemoteWayland-2.1.1-1-x86_64.pkg.tar.zst
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.2.0/ChromeRemoteWayland-2.2.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ChromeRemoteWayland-2.2.0-1-x86_64.pkg.tar.zst
 ```
 
 ### Debian / Ubuntu / Linux Mint / Pop!_OS (`.deb`)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.1.1/ChromeRemoteWayland_2.1.1_amd64.deb
-sudo apt install ./ChromeRemoteWayland_2.1.1_amd64.deb
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.2.0/ChromeRemoteWayland_2.2.0_amd64.deb
+sudo apt install ./ChromeRemoteWayland_2.2.0_amd64.deb
 ```
 
 ### Fedora / RHEL / Rocky / AlmaLinux / openSUSE (`.rpm`)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.1.1/ChromeRemoteWayland-2.1.1-1.x86_64.rpm
-sudo dnf install ./ChromeRemoteWayland-2.1.1-1.x86_64.rpm
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.2.0/ChromeRemoteWayland-2.2.0-1.x86_64.rpm
+sudo dnf install ./ChromeRemoteWayland-2.2.0-1.x86_64.rpm
 ```
 
 ### Portable AppImage (Universal Linux x86_64)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.1.1/ChromeRemoteWayland-2.1.1-x86_64.AppImage
-chmod +x ChromeRemoteWayland-2.1.1-x86_64.AppImage
-./ChromeRemoteWayland-2.1.1-x86_64.AppImage
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.2.0/ChromeRemoteWayland-2.2.0-x86_64.AppImage
+chmod +x ChromeRemoteWayland-2.2.0-x86_64.AppImage
+./ChromeRemoteWayland-2.2.0-x86_64.AppImage
 ```
 
 After installing a system package (`.pkg.tar.zst` / `.deb` / `.rpm`), run as your normal desktop user (**not** root):
@@ -98,8 +98,8 @@ chrome-remote-wayland window
 
 | Desktop Environment | Portal Backend | PipeWire Screencast Guard | Tray Icon & Control Center |
 |---|---|---|---|
-| **KDE Plasma 6 Wayland** | `xdg-desktop-portal-kde` (v2+) | KWin physical display (`kwin-screencast-*`) + resize guard | Native System Tray + GTK3 Control Center |
-| **GNOME Wayland (44+)** | `xdg-desktop-portal-gnome` (v2+) | Mutter physical display (`meta-screen-cast-src`) + resize guard + strict combined-session `SelectSources` compliance | Native GTK3 Control Center window (`chrome-remote-wayland window`) + Top-bar tray icon when *AppIndicator and KStatusNotifierItem Support* extension is enabled |
+| **KDE Plasma 6 Wayland** | `xdg-desktop-portal-kde` (v2+) | KWin physical display (`kwin-screencast-*`) + resize guard | Native System Tray + Qt 6 (Breeze) Control Center |
+| **GNOME Wayland (44+)** | `xdg-desktop-portal-gnome` (v2+) | Mutter physical display (`meta-screen-cast-src`) + resize guard + strict combined-session `SelectSources` compliance | Qt 6 Control Center window (`chrome-remote-wayland window`) + Top-bar tray icon when *AppIndicator and KStatusNotifierItem Support* extension is enabled |
 
 > **GNOME Tip:** Ubuntu, Pop!_OS, and Zorin ship the **AppIndicator** GNOME Shell extension enabled by default. On stock Fedora/Arch/Debian GNOME, you can either manage everything from the built-in **ChromeRemoteWayland Control Center** app window, or install/enable the *AppIndicator and KStatusNotifierItem Support* extension if you also want a top-bar indicator icon.
 
@@ -115,16 +115,16 @@ Stock Google Chrome Remote Desktop on Linux either spawns a separate virtual X11
 | **Grey screen ("Taking longer than expected...") after connecting from a browser window** | Clients with *"Resize to fit"* ask PipeWire for a fixed resolution (e.g. `1920x945`). KWin and Mutter reject non-native resolutions on physical displays with `no more input formats` and poison the cached resolution for all future connections. | `portal-monitor.c` intercepts `dlopen("libpipewire-0.3.so.0")` and wraps `pw_stream_connect` / `pw_stream_update_params` to relax fixed `SPA_FORMAT_VIDEO_size` rectangles back to open ranges (`1x1..MAX`). |
 | **GNOME combined-session portal rejection** | `xdg-desktop-portal-gnome` strictly enforces that `persist_mode` / `restore_token` only appear on `RemoteDesktop.SelectDevices`, never on `ScreenCast.SelectSources`. | `portal-monitor.c` manages persistence exclusively on `SelectDevices`, strips stray persistence keys from `SelectSources`, and `launch.py` dynamically preserves `XDG_CURRENT_DESKTOP`. |
 | **Silent zombie host when PipeWire/Portal/EIS or heartbeats break** | `systemd` sees the process still alive and never restarts it. | `crd-wayland-watchdog.timer` runs a lightweight (~40 ms, 0 MiB resident) check every 60s and auto-recovers on fatal logs, vanished/errored PipeWire nodes, hung portal init, or stale heartbeats (>15 min). |
-| **Manual CLI setup, switching Google accounts, and checking updates** | Registering, handling missing `hostname`, stopping the legacy X11 service, switching accounts, or checking releases required manual terminal work. | Native **GTK3 System Tray & Control Center** (`tray.py`) + **`chrome-remote-wayland` CLI** with live client presence, guided Google account wizard, and built-in update checker/installer. |
+| **Manual CLI setup, switching Google accounts, and checking updates** | Registering, handling missing `hostname`, stopping the legacy X11 service, switching accounts, or checking releases required manual terminal work. | Native **C System Tray & Qt 6 Control Center** (`tray.py`) + **`chrome-remote-wayland` CLI** with live client presence, guided Google account wizard, and built-in update checker/installer. |
 
 ---
 
 ## Features
 
 - **Ultra-Light Native C System Tray Daemon (`crd-tray`, `tray-daemon.c`)**
-  - Written in pure C + GLib/GIO + `libsystemd` — **zero resident Python, zero resident GTK3, zero polling loops** (`~3–5 MiB RAM`, **`0.00% idle CPU`**).
+  - Written in pure C + GLib/GIO + `libsystemd` — **zero resident Python, zero resident Qt 6, zero polling loops** (`~3–5 MiB RAM`, **`0.00% idle CPU`**).
   - Speaks `org.kde.StatusNotifierItem`, `com.canonical.dbusmenu`, `org.freedesktop.systemd1`, and `org.freedesktop.Notifications` directly over D-Bus; reacts in real time via systemd D-Bus signals, kernel `inotify`, and active user `sd_journal` watching (without mmapping rotated historical journals).
-  - Interactive GTK3 windows (Control Center, Google Account Wizard, Software Updates, Log Viewer) launch strictly **on-demand** when clicked and free 100% of their RAM upon closing.
+  - Interactive **Qt 6** windows (Control Center, Google Account Wizard, Software Updates, Log Viewer; supports both `PySide6` and `PyQt6`) launch strictly **on-demand** when clicked and free 100% of their RAM upon closing.
   - Dynamic status icon & rich hover tooltip: **Blue** (Remote client connected / In Use), **Green** (Online & ready), **Amber** (Starting / awaiting screen-share approval / recovering), **Red** (Stopped / error), **Grey** (Not registered).
   - **Live Remote Session Presence**: Shows who is currently connected (Google account email), connection route (`direct` / `stun` / `relay`), and session duration right inside the tray menu, tooltip, and Control Center.
   - **Automatic PipeWire Remote Audio Routing (`Auto-Route Audio to Remote Session`)**: Automatically switches audio output (including active playing streams) to Google CRD's native PipeWire sink (`crd_audio_sink`) when a remote client connects, and automatically restores your previous headset/speakers when the remote session ends.
@@ -159,10 +159,10 @@ Stock Google Chrome Remote Desktop on Linux either spawns a separate virtual X11
   - **Debian / Ubuntu:** Official Google `.deb` (`https://dl.google.com/linux/direct/chrome-remote-desktop_current_amd64.deb`)
   - **Fedora / openSUSE:** Distribution / Google CRD host package
 - Dependencies (only needed when installing from source / `curl` — native packages pull core dependencies automatically):
-  - **Arch:** `sudo pacman -S --needed base-devel glib2 pipewire python pkgconf python-gobject gtk3`
-  - **Debian / Ubuntu:** `sudo apt install -y build-essential pkg-config libglib2.0-dev libpipewire-0.3-dev libsystemd-dev python3 python3-gi gir1.2-gtk-3.0 pulseaudio-utils`
-  - **Fedora:** `sudo dnf install -y gcc pkgconf-pkg-config glib2-devel pipewire-devel systemd-devel python3 python3-gobject gtk3 pulseaudio-utils`
-  - **openSUSE:** `sudo zypper install -y gcc pkg-config glib2-devel pipewire-devel systemd-devel python3 python3-gobject gtk3 pulseaudio-utils`
+  - **Arch:** `sudo pacman -S --needed base-devel glib2 pipewire python pkgconf pyside6` *(or `python-pyqt6`)*
+  - **Debian / Ubuntu:** `sudo apt install -y build-essential pkg-config libglib2.0-dev libpipewire-0.3-dev libsystemd-dev python3 python3-pyqt6 pulseaudio-utils`
+  - **Fedora:** `sudo dnf install -y gcc pkgconf-pkg-config glib2-devel pipewire-devel systemd-devel python3 python3-pyqt6 pulseaudio-utils`
+  - **openSUSE:** `sudo zypper install -y gcc pkg-config glib2-devel pipewire-devel systemd-devel python3 python3-qt6 pulseaudio-utils`
 
 ---
 
@@ -170,7 +170,7 @@ Stock Google Chrome Remote Desktop on Linux either spawns a separate virtual X11
 
 ```sh
 # CLI commands (installed to /usr/bin or ~/.local/bin)
-chrome-remote-wayland window         # Open GTK3 Control Center (great on GNOME & KDE)
+chrome-remote-wayland window         # Open Qt 6 Control Center (KDE Plasma & GNOME Wayland)
 chrome-remote-wayland setup          # Open Google Account registration wizard
 chrome-remote-wayland status         # Print live host, client, desktop & watchdog status (--json supported)
 chrome-remote-wayland audio          # Check/route/restore remote PipeWire audio (audio status|connect|disconnect)
@@ -198,7 +198,7 @@ Run the C self-test and Python unit test suite locally (never touches live servi
 python3 run_checks.py
 ```
 
-Build and verify **all 4 packages (`.pkg.tar.zst`, `.deb`, `.rpm`, `.AppImage`)** + headless GNOME/GTK3 GUI tests inside **isolated rootless Podman containers** (Arch, Debian Bookworm, Fedora) without touching your host desktop:
+Build and verify **all 4 packages (`.pkg.tar.zst`, `.deb`, `.rpm`, `.AppImage`)** + headless C tray & Qt 6 GUI tests inside **isolated rootless Podman containers** (Arch, Debian Bookworm, Fedora) without touching your host desktop:
 
 ```sh
 sh packaging/build-all.sh

@@ -54,7 +54,7 @@ GITLAB_REPO = 'kxinha/ChromeRemoteWayland'
 GITHUB_URL = f'https://github.com/{GITHUB_REPO}'
 GITLAB_URL = f'https://gitlab.com/{GITLAB_REPO}'
 UPSTREAM_URL = 'https://github.com/Nyvrane/crd-wayland-monitor'
-VERSION = '2.1.1'
+VERSION = '2.2.0'
 
 UPDATE_CACHE_TTL_S = 6 * 3600
 
@@ -124,7 +124,7 @@ def detect_distro(os_release_path=Path('/etc/os-release')):
             'pkg_format': 'pacman',
             'deps_cmd': (
                 'sudo pacman -S --needed base-devel glib2 pipewire python pkgconf '
-                'python-gobject gtk3 libayatana-appindicator libnotify'
+                'pyside6 libnotify'
             ),
             'crd_hint': 'Install AUR package chrome-remote-desktop (e.g. yay -S chrome-remote-desktop).',
         }
@@ -136,8 +136,8 @@ def detect_distro(os_release_path=Path('/etc/os-release')):
             'pkg_format': 'deb',
             'deps_cmd': (
                 'sudo apt update && sudo apt install -y build-essential pkg-config '
-                'libglib2.0-dev libpipewire-0.3-dev python3 python3-gi gir1.2-gtk-3.0 '
-                'gir1.2-ayatanaappindicator3-0.1 libnotify-bin'
+                'libglib2.0-dev libpipewire-0.3-dev libsystemd-dev python3 python3-pyqt6 '
+                'libnotify-bin pulseaudio-utils'
             ),
             'crd_hint': (
                 'Install Google Chrome Remote Desktop (.deb) from '
@@ -152,7 +152,7 @@ def detect_distro(os_release_path=Path('/etc/os-release')):
             'pkg_format': 'rpm',
             'deps_cmd': (
                 'sudo dnf install -y gcc pkgconf-pkg-config glib2-devel pipewire-devel '
-                'python3 python3-gobject gtk3 libayatana-appindicator-gtk3 libnotify'
+                'systemd-devel python3 python3-pyqt6 libnotify pulseaudio-utils'
             ),
             'crd_hint': 'Install the chrome-remote-desktop host package for your Fedora/RHEL system first.',
         }
@@ -164,7 +164,7 @@ def detect_distro(os_release_path=Path('/etc/os-release')):
             'pkg_format': 'rpm',
             'deps_cmd': (
                 'sudo zypper install -y gcc pkg-config glib2-devel pipewire-devel '
-                'python3 python3-gobject gtk3 typelib-1_0-AyatanaAppIndicator3-0_1 libnotify-tools'
+                'systemd-devel python3 python3-qt6 libnotify-tools pulseaudio-utils'
             ),
             'crd_hint': 'Install the chrome-remote-desktop host package for your openSUSE system first.',
         }
@@ -173,7 +173,7 @@ def detect_distro(os_release_path=Path('/etc/os-release')):
         'id': distro_id or 'linux',
         'pretty_name': pretty,
         'pkg_format': 'tarball',
-        'deps_cmd': 'Install gcc, pkg-config, glib2, pipewire, python3, PyGObject, GTK3, and libayatana-appindicator.',
+        'deps_cmd': 'Install gcc, pkg-config, glib2, pipewire, systemd-devel, python3, and PySide6 or PyQt6.',
         'crd_hint': 'Install the Google chrome-remote-desktop host package first.',
     }
 
@@ -1025,24 +1025,35 @@ def restart_host():
 
 
 def set_host_autostart(enabled):
-    action = 'enable' if enabled else 'disable'
+    action = 'reenable' if enabled else 'disable'
     res = _userctl(action, HOST_UNIT)
     if res.returncode != 0:
         raise RuntimeError(res.stderr.strip() or f'Failed to {action} autostart.')
 
 
 def set_watchdog_enabled(enabled):
-    args = ('enable', '--now', WATCHDOG_TIMER) if enabled else ('disable', '--now', WATCHDOG_TIMER)
-    res = _userctl(*args)
+    if enabled:
+        res = _userctl('reenable', WATCHDOG_TIMER)
+        if res.returncode != 0:
+            raise RuntimeError(res.stderr.strip() or 'Failed to enable watchdog timer.')
+        res = _userctl('start', WATCHDOG_TIMER)
+    else:
+        res = _userctl('disable', '--now', WATCHDOG_TIMER)
     if res.returncode != 0:
         raise RuntimeError(res.stderr.strip() or 'Failed to update watchdog timer.')
 
 
 def set_tray_autostart(enabled):
-    action = 'enable' if enabled else 'disable'
+    action = 'reenable' if enabled else 'disable'
     res = _userctl(action, TRAY_UNIT)
     if res.returncode != 0:
         raise RuntimeError(res.stderr.strip() or f'Failed to {action} tray autostart.')
+
+
+def start_tray():
+    res = _userctl('start', TRAY_UNIT, timeout=15)
+    if res.returncode != 0:
+        raise RuntimeError(res.stderr.strip() or 'Failed to start tray icon service.')
 
 
 def run_watchdog_now():
@@ -1133,7 +1144,7 @@ def register_host(headless_command, device_name, pin, pin_confirm, replace_exist
     disable_legacy_system_service()
     write_settings(new_path, new_meta['host_id'])
 
-    _userctl('enable', HOST_UNIT)
+    _userctl('reenable', HOST_UNIT)
     restart_host()
     if unit_state(WATCHDOG_TIMER)[1] == 'enabled':
         _userctl('start', WATCHDOG_TIMER)

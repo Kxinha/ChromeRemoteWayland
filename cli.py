@@ -139,7 +139,7 @@ def main(argv=None):
     )
     sub = parser.add_subparsers(dest='command')
 
-    sub.add_parser('window', help='Open the GTK3 Control Center window (recommended on GNOME).')
+    sub.add_parser('window', help='Open the Qt 6 Control Center window (KDE Plasma & GNOME Wayland).')
     sub.add_parser('tray', help='Run the ultra-light native system tray daemon.')
     sub.add_parser('setup', help='Open the guided Google account registration wizard.')
 

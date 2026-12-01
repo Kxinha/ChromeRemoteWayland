@@ -46,9 +46,9 @@ during daily use on Arch Linux + KDE Plasma 6 Wayland with CRD 159+:
 4. **Hardened Boot & Crash Resilience (`app-local.crd.WaylandMonitor.service`, `launch.py`)**
    - Adds `StartLimitIntervalSec=0`, `Restart=always`, explicit KWin/PipeWire/Portal
      ordering, and PipeWire socket readiness polling on login.
-5. **Ultra-Light Native C Tray Daemon, On-Demand GTK3 Control Center, Live Presence, Auto-Audio & Built-In Updater (`tray-daemon.c`, `tray.py`, `host_manager.py`, `cli.py`)**
+5. **Ultra-Light Native C Tray Daemon, On-Demand Qt 6 Control Center, Live Presence, Auto-Audio & Built-In Updater (`tray-daemon.c`, `tray.py`, `host_manager.py`, `cli.py`)**
    - Pure C + GLib/GIO + `libsystemd` event-driven `StatusNotifierItem` + `DBusMenu` daemon
-     (`crd-tray`, ~3–5 MiB RAM, ~0.00% idle CPU) with on-demand GTK3 Control Center window
+     (`crd-tray`, ~3–5 MiB RAM, ~0.00% idle CPU) with an on-demand Qt 6 (`PySide6` / `PyQt6`) Control Center window
      supporting both **KDE Plasma Wayland** and **GNOME Wayland**.
    - Active remote client presence (dedicated connected icon, client email/route/duration,
      automatic PipeWire `crd_audio_sink` audio routing & restore, native D-Bus connect/disconnect/

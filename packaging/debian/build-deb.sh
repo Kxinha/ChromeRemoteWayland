@@ -28,14 +28,14 @@ Installed-Size: ${INSTALLED_KB}
 Maintainer: Kxinha <110578985+Kxinha@users.noreply.github.com>
 Homepage: https://github.com/Kxinha/ChromeRemoteWayland
 Depends: libc6, libglib2.0-0 | libglib2.0-0t64, libpipewire-0.3-0 | libpipewire-0.3-0t64, libsystemd0, python3, systemd, xdg-desktop-portal
-Recommends: python3-gi, gir1.2-gtk-3.0, pulseaudio-utils
+Recommends: python3-pyqt6 | python3-pyside6.qtwidgets, pulseaudio-utils
 Suggests: chrome-remote-desktop, xdg-desktop-portal-kde, xdg-desktop-portal-gnome
 Description: Chrome Remote Desktop on KDE Plasma & GNOME Wayland
  Share your existing KDE Plasma Wayland or GNOME Wayland physical desktop
  through Google Chrome Remote Desktop with multi-monitor PipeWire deadlock
  protection, resize-to-fit protection, a 60s self-healing watchdog, live
- remote client presence, built-in update checks, and a native GTK3 tray &
- Control Center.
+ remote client presence, built-in update checks, and an ultra-light C tray
+ daemon with an on-demand Qt 6 Control Center.
  .
  Built upon Nyvrane/crd-wayland-monitor (MIT License).
 EOF

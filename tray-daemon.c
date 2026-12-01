@@ -2,12 +2,12 @@
 /* ChromeRemoteWayland Ultra-Light Native System Tray Daemon (MIT License).
  *
  * Pure C + GLib/GIO + libsystemd:
- *  - ZERO resident Python, ZERO resident GTK3, ZERO polling loops.
+ *  - ZERO resident Python, ZERO resident Qt6, ZERO polling loops.
  *  - Speaks org.kde.StatusNotifierItem + com.canonical.dbusmenu directly over D-Bus
  *    (works natively on KDE Plasma Wayland and GNOME Wayland with AppIndicator).
  *  - Event-driven via systemd D-Bus PropertiesChanged, GFileMonitor (inotify),
  *    and active user sd_journal fd watching (~2-5 MiB RAM, ~0.00% idle CPU).
- *  - Spawns Python/GTK3 windows/dialogs strictly on-demand when clicked.
+ *  - Spawns Python/Qt6 windows/dialogs strictly on-demand when clicked.
  */
 #include <gio/gio.h>
 #include <glib-unix.h>
@@ -27,7 +27,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define APP_VERSION "2.1.1"
+#define APP_VERSION "2.2.0"
 #define HOST_UNIT "app-local.crd.WaylandMonitor.service"
 #define WATCHDOG_UNIT "crd-wayland-watchdog.service"
 #define WATCHDOG_TIMER "crd-wayland-watchdog.timer"

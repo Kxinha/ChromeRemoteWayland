@@ -1,6 +1,6 @@
 [Unit]
 Description=Chrome Remote Desktop (existing Wayland desktop)
-After=graphical-session-pre.target plasma-kwin_wayland.service org.gnome.Shell@wayland.service pipewire.service xdg-desktop-portal.service plasma-xdg-desktop-portal-kde.service xdg-desktop-portal-gnome.service
+After=graphical-session.target plasma-kwin_wayland.service org.gnome.Shell@wayland.service pipewire.service xdg-desktop-portal.service plasma-xdg-desktop-portal-kde.service xdg-desktop-portal-gnome.service
 PartOf=graphical-session.target
 StartLimitIntervalSec=0
 

@@ -168,6 +168,14 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue(self.host.exists())
         self.assertEqual(token.read_text(), 'test-private-token')
 
+    def test_systemd_units_avoid_graphical_session_ordering_cycles(self):
+        root = Path(__file__).resolve().parent
+        for unit_name in (installer.UNIT, installer.WATCHDOG_TIMER, installer.TRAY_UNIT):
+            text = (root / unit_name).read_text()
+            self.assertIn('WantedBy=graphical-session.target', text, unit_name)
+            self.assertIn('After=graphical-session.target', text, unit_name)
+            self.assertNotIn('WantedBy=plasma-workspace.target', text, unit_name)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -2,6 +2,30 @@
 
 All notable changes to **ChromeRemoteWayland** are documented here.
 
+## [2.2.0] - 2026-11-30
+
+### Changed
+- **Native Qt 6 UI (`tray.py`, `install.py`, `host_manager.py`, `packaging/`)**:
+  - Ported the entire on-demand GUI (Control Center, Google Account Registration/Switch
+    Wizard, Software Updates, Live Log Viewer, Remove Registration, About, confirmation
+    dialogs, and fallback `QSystemTrayIcon`) from GTK3 to **Qt 6** (`PySide6` with
+    automatic `PyQt6` fallback).
+  - Blends natively with **KDE Plasma 6 Breeze Dark & Light** themes, system icons, and
+    native Wayland rendering while continuing to work cleanly on GNOME Wayland.
+  - Added a one-click **Start Tray Icon** banner inside the Control Center whenever the
+    system tray daemon is not running.
+  - Added automated headless Qt 6 UI tests (`test_tray_qt.py`) to `run_checks.py`.
+
+### Fixed
+- **Systemd `graphical-session.target` Ordering Cycles (`app-local.crd.WaylandMonitor.service`,
+  `crd-wayland-watchdog.timer`, `host_manager.py`)**:
+  - Added explicit `After=graphical-session.target` to the Wayland host service and
+    watchdog timer so systemd never triggers an ordering cycle with
+    `xdg-desktop-portal.service` or `plasma-workspace.target` on login.
+  - Switched autostart enable actions in `host_manager.py` to `systemctl --user reenable`
+    so stale symlinks from older `plasma-workspace.target.wants/` installations are
+    cleaned up automatically.
+
 ## [2.1.1] - 2026-11-27
 
 ### Added

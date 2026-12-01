@@ -1,5 +1,6 @@
 [Unit]
 Description=Periodic self-healing watchdog for Chrome Remote Desktop (Wayland)
+After=graphical-session.target
 PartOf=graphical-session.target
 
 [Timer]

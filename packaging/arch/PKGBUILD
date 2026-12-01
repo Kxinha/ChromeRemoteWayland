@@ -2,7 +2,7 @@
 # Upstream foundation: Nyvrane/crd-wayland-monitor (MIT License)
 
 pkgname=chrome-remote-wayland
-pkgver=2.1.1
+pkgver=2.2.0
 pkgrel=1
 pkgdesc="Share your existing KDE Plasma or GNOME Wayland desktop via Google Chrome Remote Desktop with ultra-light C tray daemon, auto-audio routing, watchdog, and PipeWire guards"
 arch=('x86_64')
@@ -13,8 +13,8 @@ depends=('glib2' 'pipewire' 'python' 'systemd' 'xdg-desktop-portal')
 makedepends=('gcc' 'pkgconf')
 optdepends=(
     'chrome-remote-desktop: Google Chrome Remote Desktop host (AUR, required for remote access)'
-    'python-gobject: On-demand GTK3 Control Center, Setup Wizard, Updater & Log Viewer'
-    'gtk3: On-demand GTK3 Control Center, Setup Wizard, Updater & Log Viewer'
+    'pyside6: On-demand Qt 6 Control Center, Setup Wizard, Updater & Log Viewer (or python-pyqt6)'
+    'python-pyqt6: Alternative Qt 6 bindings for Control Center, Setup Wizard, Updater & Log Viewer'
     'libpulse: pactl for automatic PipeWire/PulseAudio remote audio routing'
     'xdg-desktop-portal-kde: KDE Plasma Wayland portal backend'
     'xdg-desktop-portal-gnome: GNOME Wayland portal backend'

@@ -68,14 +68,14 @@ def distro_deps_hint():
         pass
     tokens = {info.get('ID', '').lower(), *info.get('ID_LIKE', '').lower().split()}
     if 'arch' in tokens:
-        return 'sudo pacman -S --needed base-devel glib2 pipewire python pkgconf python-gobject gtk3'
+        return 'sudo pacman -S --needed base-devel glib2 pipewire python pkgconf pyside6'
     if 'debian' in tokens or 'ubuntu' in tokens:
-        return 'sudo apt install -y build-essential pkg-config libglib2.0-dev libpipewire-0.3-dev libsystemd-dev python3 python3-gi gir1.2-gtk-3.0'
+        return 'sudo apt install -y build-essential pkg-config libglib2.0-dev libpipewire-0.3-dev libsystemd-dev python3 python3-pyqt6 pulseaudio-utils'
     if 'fedora' in tokens or 'rhel' in tokens:
-        return 'sudo dnf install -y gcc pkgconf-pkg-config glib2-devel pipewire-devel systemd-devel python3 python3-gobject gtk3'
+        return 'sudo dnf install -y gcc pkgconf-pkg-config glib2-devel pipewire-devel systemd-devel python3 python3-pyqt6 pulseaudio-utils'
     if 'suse' in tokens:
-        return 'sudo zypper install -y gcc pkg-config glib2-devel pipewire-devel systemd-devel python3 python3-gobject gtk3'
-    return 'Install gcc, pkg-config, glib2-devel, pipewire-devel, systemd-devel, python3, PyGObject, and GTK3'
+        return 'sudo zypper install -y gcc pkg-config glib2-devel pipewire-devel systemd-devel python3 python3-qt6 pulseaudio-utils'
+    return 'Install gcc, pkg-config, glib2-devel, pipewire-devel, systemd-devel, python3, and PySide6 or PyQt6'
 
 
 def find_host_configs(argument=None):
@@ -187,7 +187,7 @@ def tray_dependencies_available():
     check = subprocess.run(
         [
             sys.executable, '-c',
-            'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk',
+            'try:\n    import PySide6.QtWidgets\nexcept ImportError:\n    import PyQt6.QtWidgets',
         ],
         capture_output=True, text=True,
     )
@@ -342,7 +342,7 @@ def install(args):
                 print('Note: tray service could not be started automatically.', file=sys.stderr)
         else:
             print(
-                'Note: optional GTK3 tray dependencies missing. Install them to enable the GUI/tray:\n  '
+                'Note: optional Qt 6 GUI dependencies (PySide6 or PyQt6) missing. Install them to enable the GUI/tray:\n  '
                 + distro_deps_hint(),
                 file=sys.stderr,
             )
