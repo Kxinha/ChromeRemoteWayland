@@ -143,6 +143,9 @@ def main(argv=None):
     sub.add_parser('tray', help='Run the ultra-light native system tray daemon.')
     sub.add_parser('setup', help='Open the guided Google account registration wizard.')
 
+    displays = sub.add_parser('monitor', help='Show or change the shared display. Changes restart a running host.')
+    displays.add_argument('selection', nargs='?', help='Number in portal order (1–64), or default for single-display mode.')
+
     p_status = sub.add_parser('status', help='Show current host, client, and watchdog status.')
     p_status.add_argument('--json', action='store_true', help='Output JSON.')
 
@@ -178,6 +181,22 @@ def main(argv=None):
 
     if cmd == 'version':
         print(f'ChromeRemoteWayland {hm.VERSION}')
+        return 0
+    if cmd == 'monitor':
+        if args.selection is not None:
+            if args.selection == 'default':
+                value = None
+            elif args.selection.isascii() and args.selection.isdigit() and len(args.selection) <= 2:
+                value = int(args.selection)
+            else:
+                parser.error('Use default or a display number from 1 to 64.')
+            try:
+                hm.set_monitor_number(value)
+            except ValueError as exc:
+                parser.error(str(exc))
+            except RuntimeError as exc:
+                parser.exit(1, str(exc) + '\n')
+        print(f'Display selection: {hm.monitor_number() or "default (single display)"}')
         return 0
     if cmd == 'status':
         return cmd_status(args)

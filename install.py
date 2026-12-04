@@ -249,6 +249,20 @@ def install(args):
     prebuilt_tray = Path(prebuilt_tray_arg) if prebuilt_tray_arg else (SOURCE / 'crd-tray' if (SOURCE / 'crd-tray').is_file() else None)
 
     configs = find_host_configs(args.host_config)
+    if not args.host_config and len(configs) > 1:
+        for saved in (STATE / 'settings.json', DEST / 'settings.json'):
+            if not saved.exists():
+                continue
+            try:
+                active = json.loads(saved.read_text())
+                configs_active = [(p, d) for p, d in configs if
+                                  isinstance(active, dict) and str(p) == active.get('host_config')
+                                  and d['host_id'] == active.get('host_id')]
+                if len(configs_active) == 1:
+                    configs = configs_active
+            except (OSError, ValueError):
+                pass
+            break
     if args.host_config or len(configs) > 1:
         verify_requirements(require_crd_binary=True, force_desktop=force_desktop, prebuilt_so=prebuilt_so)
         config, data = host_config(args.host_config)

@@ -1063,6 +1063,10 @@ class ControlWindow(QtWidgets.QWidget):
         acct_row1.addWidget(self.reg_btn, 1)
         acct_row1.addWidget(self.rm_btn, 0)
         tools_layout.addLayout(acct_row1)
+        self.display_btn = QtWidgets.QPushButton('Choose Shared Display...')
+        self.display_btn.setIcon(theme_icon('video-display'))
+        self.display_btn.clicked.connect(self.controller._on_choose_display)
+        tools_layout.addWidget(self.display_btn)
 
         acct_row2 = QtWidgets.QHBoxLayout()
         acct_row2.setSpacing(8)
@@ -1209,6 +1213,7 @@ class ControlWindow(QtWidgets.QWidget):
             self.restart_btn.setEnabled(has_host)
             self.wd_now_btn.setEnabled(has_host)
             self.rm_btn.setEnabled(bool(snap['host']))
+            self.display_btn.setEnabled(has_host)
             self.portal_btn.setEnabled(has_host)
 
             self.sw_host_auto.setChecked(snap['host_enabled'])
@@ -1731,6 +1736,18 @@ class TrayApp(QtCore.QObject):
                 self._bridge.call(self.refresh_async)
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _on_choose_display(self, *_):
+        current = hm.monitor_number()
+        display, accepted = QtWidgets.QInputDialog.getInt(
+            self._parent_window(), 'Choose Shared Display',
+            '0 uses your original single-display permission.\n'
+            '1–64 selects a screen in portal order. On first use, approve the desired screens locally.\n'
+            'Applying a change restarts the running host. Reconnect to view the display.',
+            current or 0, 0, 64, 1,
+        )
+        if accepted and (display or None) != current and self._confirm_if_client_connected('Change shared display'):
+            self._run_bg(lambda: hm.set_monitor_number(display or None), 'Could not change shared display')
 
     def _on_reset_portal(self, *_):
         portal = hm.detect_desktop()['portal_name']

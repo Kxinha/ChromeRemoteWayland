@@ -6,6 +6,7 @@ Supports both KDE Plasma Wayland and GNOME Wayland, whether installed per-user
 
 Originally based on Nyvrane/crd-wayland-monitor (MIT License).
 """
+import host_manager as hm
 import json
 import os
 from pathlib import Path
@@ -104,13 +105,17 @@ def main():
     STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
     PAUSED_FILE.unlink(missing_ok=True)
 
+    number = hm.monitor_number()
+    environment.pop("CRD_MONITOR_NUMBER", None)
+    if number is not None:
+        environment["CRD_MONITOR_NUMBER"] = str(number)
     desktop = detect_current_desktop(systemd_values)
     environment.update(
         WAYLAND_DISPLAY=display.name,
         XDG_SESSION_TYPE='wayland',
         XDG_CURRENT_DESKTOP=desktop,
         LD_PRELOAD=str(ROOT / 'portal-monitor.so'),
-        CRD_MONITOR_TOKEN_FILE=str(STATE / 'portal-token'),
+        CRD_MONITOR_TOKEN_FILE=str(hm.monitor_token_file(number)),
     )
     for name in (
         'DISPLAY', 'CHROME_REMOTE_DESKTOP_SESSION', 'PIPEWIRE_REMOTE',

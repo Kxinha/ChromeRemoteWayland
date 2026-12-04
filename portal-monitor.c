@@ -63,10 +63,13 @@ static void save_token(const char *value) {
 
 static GDBusMessage *trim_extra_streams(GDBusMessage *message, guint code, GVariant *results) {
     GVariant *streams = g_variant_lookup_value(results, "streams", G_VARIANT_TYPE("a(ua{sv})"));
-    if (!streams) return message;
-    gsize count = g_variant_n_children(streams);
-    if (count <= 1) {
-        g_variant_unref(streams);
+    const char *number = g_getenv("CRD_MONITOR_NUMBER");
+    guint64 selected = 1;
+    if (number && !g_ascii_string_to_unsigned(number, 10, 1, G_MAXUINT, &selected, NULL))
+        selected = G_MAXUINT64;
+    gsize count = streams ? g_variant_n_children(streams) : 0;
+    if ((count == 1 && selected == 1) || (!number && count == 0)) {
+        g_clear_pointer(&streams, g_variant_unref);
         return message;
     }
     GError *error = NULL;
@@ -75,14 +78,22 @@ static GDBusMessage *trim_extra_streams(GDBusMessage *message, guint code, GVari
         g_warning("crd-monitor: failed to copy portal response message: %s",
                   error ? error->message : "unknown");
         g_clear_error(&error);
-        g_variant_unref(streams);
-        return message;
+        g_clear_pointer(&streams, g_variant_unref);
+        g_object_unref(message);
+        return NULL;
     }
-    GVariant *first = g_variant_get_child_value(streams, 0);
+    if (selected > count) {
+        g_warning("crd-monitor: requested display %s unavailable (%zu authorized streams)", number, (size_t)count);
+        g_dbus_message_set_body(copy, g_variant_new("(ua{sv})", 2u, NULL));
+        g_clear_pointer(&streams, g_variant_unref);
+        g_object_unref(message);
+        return copy;
+    }
+    GVariant *chosen = g_variant_get_child_value(streams, selected - 1);
     GVariantBuilder arr;
     g_variant_builder_init(&arr, G_VARIANT_TYPE("a(ua{sv})"));
-    g_variant_builder_add_value(&arr, first);
-    g_variant_unref(first);
+    g_variant_builder_add_value(&arr, chosen);
+    g_variant_unref(chosen);
     g_variant_unref(streams);
 
     GVariantDict dict;
@@ -90,8 +101,8 @@ static GDBusMessage *trim_extra_streams(GDBusMessage *message, guint code, GVari
     g_variant_dict_insert_value(&dict, "streams", g_variant_builder_end(&arr));
     g_dbus_message_set_body(copy, g_variant_new("(u@a{sv})", code, g_variant_dict_end(&dict)));
     g_object_unref(message);
-    g_message("crd-monitor: kept 1 of %zu portal streams to avoid CRD multi-stream PipeWire deadlock",
-              (size_t)count);
+    g_message("crd-monitor: selected display %" G_GUINT64_FORMAT " of %zu authorized streams",
+              selected, (size_t)count);
     return copy;
 }
 
@@ -173,12 +184,7 @@ static GVariant *transform(GDBusConnection *connection, const char *destination,
         g_variant_dict_remove(&dict, "persist_mode");
         g_variant_dict_remove(&dict, "restore_token");
         g_variant_dict_insert(&dict, "types", "u", 1u);
-        char *token = read_token();
-        if (token) {
-            g_free(token);
-        } else {
-            g_variant_dict_insert(&dict, "multiple", "b", FALSE);
-        }
+        g_variant_dict_insert(&dict, "multiple", "b", g_getenv("CRD_MONITOR_NUMBER") != NULL);
         g_message("crd-monitor: selecting the existing physical monitor");
     }
     GVariant *session = g_variant_get_child_value(parameters, 0);
@@ -376,6 +382,20 @@ int main(void) {
     g_variant_builder_add(&sb, "(ua{sv})", 119u, &m2);
     g_variant_builder_add(&b, "{sv}", "streams", g_variant_builder_end(&sb));
     g_dbus_message_set_body(message,g_variant_new("(ua{sv})",0u,&b));
+    g_setenv("CRD_MONITOR_NUMBER", "3", TRUE);
+    GDBusMessage *missing = observe_response(NULL, g_object_ref(message), TRUE, NULL);
+    guint failure;
+    g_variant_get_child(g_dbus_message_get_body(missing), 0, "u", &failure);
+    g_assert_cmpuint(failure, ==, 2);
+    g_object_unref(missing);
+    g_setenv("CRD_MONITOR_NUMBER", "2", TRUE);
+    GVariant *multi = request("SelectSources", sc, p);
+    GVariant *opts = g_variant_get_child_value(multi, 1);
+    gboolean multiple = FALSE;
+    g_assert(g_variant_lookup(opts, "multiple", "b", &multiple));
+    g_assert_true(multiple);
+    g_variant_unref(opts);
+    g_variant_unref(multi);
     message = observe_response(NULL,message,TRUE,NULL);
     GVariant *resp_results = NULL; guint resp_code = 1;
     g_variant_get(g_dbus_message_get_body(message), "(u@a{sv})", &resp_code, &resp_results);
@@ -383,6 +403,18 @@ int main(void) {
     GVariant *trimmed = g_variant_lookup_value(resp_results, "streams", G_VARIANT_TYPE("a(ua{sv})"));
     g_assert_nonnull(trimmed);
     g_assert_cmpuint(g_variant_n_children(trimmed), ==, 1);
+    GVariant *chosen = g_variant_get_child_value(trimmed, 0);
+    guint node;
+    g_variant_get_child(chosen, 0, "u", &node);
+    g_assert_cmpuint(node, ==, 119);
+    g_variant_unref(chosen);
+    g_unsetenv("CRD_MONITOR_NUMBER");
+    GVariant *single = request("SelectSources", sc, p);
+    opts = g_variant_get_child_value(single, 1);
+    g_assert(g_variant_lookup(opts, "multiple", "b", &multiple));
+    g_assert_false(multiple);
+    g_variant_unref(opts);
+    g_variant_unref(single);
     g_variant_unref(trimmed); g_variant_unref(resp_results);
     g_object_unref(message);
     r=request("SelectDevices",rd,p); o=g_variant_get_child_value(r,1);

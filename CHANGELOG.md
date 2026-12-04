@@ -2,6 +2,13 @@
 
 All notable changes to **ChromeRemoteWayland** are documented here.
 
+## [2.3.0] - 2026-12-04
+
+- Added numbered display selection in the Qt Control Center and with `chrome-remote-wayland monitor N` for portals that support authorizing multiple physical screens. A running host restarts on selection. Reconnect to view the chosen screen.
+- Kept the original single-display permission separate. Use `monitor default` to return to it. Both modes deliver one stream to Chrome Remote Desktop. An unavailable numbered display rejects capture.
+- In-place updates now reuse the explicitly active registration when several account files exist.
+- Fixed single-display requests allowing multiple sources when restoring an existing permission, and corrected the description of portal stream ordering.
+
 ## [2.2.0] - 2026-11-30
 
 ### Changed

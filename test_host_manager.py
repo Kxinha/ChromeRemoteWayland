@@ -12,6 +12,20 @@ SPEC.loader.exec_module(hm)
 
 
 class HostManagerTests(unittest.TestCase):
+    def test_numbered_display_preserves_single_display_permission(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(hm, 'STATE', Path(tmp)), \
+             patch.object(hm, 'TOKEN_FILE', Path(tmp) / 'portal-token'), patch.object(hm, '_userctl') as ctl:
+            ctl.return_value.returncode = 0
+            hm.TOKEN_FILE.write_text('existing permission')
+            self.assertIsNone(hm.monitor_number())
+            hm.set_monitor_number(2)
+            self.assertEqual(hm.monitor_number(), 2)
+            self.assertFalse(hm.monitor_token_file(2).exists())
+            ctl.assert_called_with('try-restart', hm.HOST_UNIT, timeout=45)
+            hm.set_monitor_number(None)
+            self.assertIsNone(hm.monitor_number())
+            self.assertEqual(hm.monitor_token_file(None).read_text(), 'existing permission')
+
     def test_parse_standard_google_headless_command(self):
         cmd = (
             'DISPLAY= /opt/google/chrome-remote-desktop/start-host '

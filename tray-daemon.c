@@ -27,7 +27,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define APP_VERSION "2.2.0"
+#define APP_VERSION "2.3.0"
 #define HOST_UNIT "app-local.crd.WaylandMonitor.service"
 #define WATCHDOG_UNIT "crd-wayland-watchdog.service"
 #define WATCHDOG_TIMER "crd-wayland-watchdog.timer"
@@ -437,7 +437,10 @@ static void reload_local_files(AppState *st) {
     st->pkg_installed = g_file_test(HOST_BINARY, G_FILE_TEST_EXISTS) &&
                         g_file_test(START_HOST_BINARY, G_FILE_TEST_EXISTS);
 
-    char *tok_path = g_build_filename(st->state_dir, "portal-token", NULL);
+    char *selection = g_build_filename(st->state_dir, "monitor-number", NULL);
+    const char *token_name = g_file_test(selection, G_FILE_TEST_IS_REGULAR) ? "portal-token-multiple" : "portal-token";
+    g_free(selection);
+    char *tok_path = g_build_filename(st->state_dir, token_name, NULL);
     st->has_portal_token = g_file_test(tok_path, G_FILE_TEST_IS_REGULAR);
     g_free(tok_path);
 

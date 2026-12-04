@@ -134,7 +134,9 @@ class InstallerTests(unittest.TestCase):
              patch.object(installer.subprocess, 'run'), \
              patch.object(installer.time, 'sleep'):
             installer.install(self.args)
+            self.args.host_config = None
             installer.install(self.args)
+            self.assertEqual(json.loads((installer.STATE / "settings.json").read_text())["host_config"], str(path))
 
         settings = (installer.STATE / 'settings.json').read_text()
         self.assertNotIn('PRIVATE', settings)

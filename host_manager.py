@@ -54,7 +54,7 @@ GITLAB_REPO = 'kxinha/ChromeRemoteWayland'
 GITHUB_URL = f'https://github.com/{GITHUB_REPO}'
 GITLAB_URL = f'https://gitlab.com/{GITLAB_REPO}'
 UPSTREAM_URL = 'https://github.com/Nyvrane/crd-wayland-monitor'
-VERSION = '2.2.0'
+VERSION = '2.3.0'
 
 UPDATE_CACHE_TTL_S = 6 * 3600
 
@@ -907,7 +907,7 @@ def get_status_snapshot():
     paused = PAUSED_FILE.exists()
     monitor = active_screencast_monitor() if host_active == 'active' else None
     clients, last_denied = get_connected_clients() if host_active == 'active' else ([], None)
-    has_token = TOKEN_FILE.exists()
+    has_token = monitor_token_file(monitor_number()).exists()
 
     if not pkg_ok:
         level = 'unregistered'
@@ -1062,8 +1062,33 @@ def run_watchdog_now():
         raise RuntimeError(res.stderr.strip() or 'Watchdog check failed.')
 
 
+def monitor_number():
+    try:
+        return int((STATE / 'monitor-number').read_text().strip())
+    except FileNotFoundError:
+        return None
+
+
+def monitor_token_file(number):
+    return TOKEN_FILE if number is None else STATE / 'portal-token-multiple'
+
+
+def set_monitor_number(number):
+    if number is not None and not 1 <= number <= 64:
+        raise ValueError('Display number must be between 1 and 64.')
+    path = STATE / 'monitor-number'
+    if number is None:
+        path.unlink(missing_ok=True)
+    else:
+        atomic_write(path, str(number))
+    # try-restart also leaves a deliberately stopped host stopped.
+    result = _userctl('try-restart', HOST_UNIT, timeout=45)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or 'Could not apply display selection.')
+
+
 def reset_portal_permission():
-    TOKEN_FILE.unlink(missing_ok=True)
+    monitor_token_file(monitor_number()).unlink(missing_ok=True)
     if active_host_info():
         restart_host()
 
@@ -1163,6 +1188,7 @@ def remove_registration(clear_portal_token=False):
     clear_settings()
     if clear_portal_token:
         TOKEN_FILE.unlink(missing_ok=True)
+        monitor_token_file(1).unlink(missing_ok=True)
     return removed
 
 
