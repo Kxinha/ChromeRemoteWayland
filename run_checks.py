@@ -18,6 +18,7 @@ with tempfile.TemporaryDirectory(prefix='crd-checks-') as temp:
     ], check=True)
     env = os.environ.copy()
     env['CRD_MONITOR_TOKEN_FILE'] = str(Path(temp) / 'token')
+    env['CRD_MONITOR_STREAMS_FILE'] = str(Path(temp) / 'streams')
     subprocess.run([str(output)], env=env, check=True)
     assert (Path(temp) / 'token').stat().st_mode & 0o777 == 0o600
 

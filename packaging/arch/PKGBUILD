@@ -2,7 +2,7 @@
 # Upstream foundation: Nyvrane/crd-wayland-monitor (MIT License)
 
 pkgname=chrome-remote-wayland
-pkgver=2.3.0
+pkgver=2.3.1
 pkgrel=1
 pkgdesc="Share your existing KDE Plasma or GNOME Wayland desktop via Google Chrome Remote Desktop with ultra-light C tray daemon, auto-audio routing, watchdog, and PipeWire guards"
 arch=('x86_64')

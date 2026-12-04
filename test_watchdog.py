@@ -94,6 +94,15 @@ class WatchdogTests(unittest.TestCase):
         self.assertEqual(action, 'restart')
         self.assertIn('error state', reason)
 
+    def test_every_shared_display_node_is_checked(self):
+        now = 10000.0
+        info = {'active_state': 'active', 'sub_state': 'running', 'uptime_s': 300.0}
+        logs = healthy_logs(now) + [(now - 10, 'Stream 441 added.')]
+        self.assertEqual(watchdog.evaluate_health(info, logs, {439: 'running', 441: 'running'}, now, lambda: True)[0], 'ok')
+        action, reason = watchdog.evaluate_health(info, logs, {439: 'running'}, now, lambda: True)
+        self.assertEqual(action, 'restart')
+        self.assertIn('441 disappeared', reason)
+
     def test_stale_heartbeat_restarts_only_when_online(self):
         now = 20000.0
         info = {'active_state': 'active', 'sub_state': 'running', 'uptime_s': 2000.0}

@@ -27,7 +27,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define APP_VERSION "2.3.0"
+#define APP_VERSION "2.3.1"
 #define HOST_UNIT "app-local.crd.WaylandMonitor.service"
 #define WATCHDOG_UNIT "crd-wayland-watchdog.service"
 #define WATCHDOG_TIMER "crd-wayland-watchdog.timer"
@@ -437,10 +437,7 @@ static void reload_local_files(AppState *st) {
     st->pkg_installed = g_file_test(HOST_BINARY, G_FILE_TEST_EXISTS) &&
                         g_file_test(START_HOST_BINARY, G_FILE_TEST_EXISTS);
 
-    char *selection = g_build_filename(st->state_dir, "monitor-number", NULL);
-    const char *token_name = g_file_test(selection, G_FILE_TEST_IS_REGULAR) ? "portal-token-multiple" : "portal-token";
-    g_free(selection);
-    char *tok_path = g_build_filename(st->state_dir, token_name, NULL);
+    char *tok_path = g_build_filename(st->state_dir, "portal-token", NULL);
     st->has_portal_token = g_file_test(tok_path, G_FILE_TEST_IS_REGULAR);
     g_free(tok_path);
 
@@ -567,26 +564,50 @@ static void reload_local_files(AppState *st) {
 
 /* ---------- On-demand single-shot PipeWire monitor name probe ---------- */
 
-static void probe_monitor_once(AppState *st) {
-    if (g_strcmp0(st->host_active, "active") != 0) {
-        st->monitor_name[0] = '\0';
-        return;
+/* Names of the screens handed to CRD (written by portal-monitor.so). */
+static void shared_screen_names(AppState *st, char *out, size_t size) {
+    out[0] = '\0';
+    char *path = g_build_filename(st->state_dir, "portal-streams", NULL);
+    char *list = NULL;
+    gboolean ok = g_file_get_contents(path, &list, NULL, NULL);
+    g_free(path);
+    if (!ok) return;
+    guint64 selected = 0;
+    char *sel_path = g_build_filename(st->state_dir, "monitor-number", NULL);
+    char *sel = NULL;
+    if (g_file_get_contents(sel_path, &sel, NULL, NULL))
+        g_ascii_string_to_unsigned(g_strstrip(sel), 10, 1, 64, &selected, NULL);
+    g_free(sel);
+    g_free(sel_path);
+    char **lines = g_strsplit(list, "\n", -1);
+    for (int pass = 0; pass < 2 && !out[0]; pass++) {
+        for (char **line = lines; *line; line++) {
+            char **field = g_strsplit(*line, "\t", 3);
+            if (field[0] && field[1] && (pass || !selected ||
+                    g_ascii_strtoull(field[0], NULL, 10) == selected)) {
+                if (out[0]) g_strlcat(out, ", ", size);
+                g_strlcat(out, field[1], size);
+            }
+            g_strfreev(field);
+        }
     }
+    g_strfreev(lines);
+    g_free(list);
+}
+
+static void probe_monitor_once(AppState *st) {
+    st->monitor_name[0] = '\0';
+    if (g_strcmp0(st->host_active, "active") != 0) return;
     char *stdout_buf = NULL;
     int exit_status = 0;
     const char *argv[2] = { "pw-dump", NULL };
     if (g_spawn_sync(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL,
                      NULL, NULL, &stdout_buf, NULL, &exit_status, NULL) &&
         exit_status == 0 && stdout_buf) {
-        const char *kwin = strstr(stdout_buf, "kwin-screencast-");
-        if (kwin) {
-            kwin += strlen("kwin-screencast-");
-            size_t i = 0;
-            while (kwin[i] && kwin[i] != '"' && !g_ascii_isspace(kwin[i]) && i + 1 < sizeof(st->monitor_name)) {
-                st->monitor_name[i] = kwin[i];
-                i++;
-            }
-            st->monitor_name[i] = '\0';
+        if (strstr(stdout_buf, "kwin-screencast-")) {
+            shared_screen_names(st, st->monitor_name, sizeof(st->monitor_name));
+            if (!st->monitor_name[0])
+                g_strlcpy(st->monitor_name, "Physical display", sizeof(st->monitor_name));
         } else if (strstr(stdout_buf, "meta-screen-cast")) {
             g_strlcpy(st->monitor_name, "GNOME Display", sizeof(st->monitor_name));
         }

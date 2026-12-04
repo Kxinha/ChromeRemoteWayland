@@ -21,12 +21,17 @@
  * unmodified binary.
  *
  * Additions in ChromeRemoteWayland:
- *  - Multi-monitor PipeWire deadlock guard (single physical stream).
+ *  - Multi-monitor PipeWire deadlock fix: CRD hands one portal PipeWire socket
+ *    (dup'ed) to every monitor stream, so several PipeWire clients talk over
+ *    one connection. Each stream now gets its own OpenPipeWireRemote socket.
+ *  - Optional single display mode (CRD_MONITOR_NUMBER).
  *  - PipeWire fixed-size format relaxation via dlopen("libpipewire-0.3.so.0")
  *    to prevent KWin "no more input formats" failures on client resize-to-fit.
  */
 static GMutex lock;
 static char *start_path;
+static char *rd_session;
+static GDBusConnection *rd_connection;
 static const char *token_path(void) { return g_getenv("CRD_MONITOR_TOKEN_FILE"); }
 
 static char *read_token(void) {
@@ -61,15 +66,48 @@ static void save_token(const char *value) {
     }
 }
 
-static GDBusMessage *trim_extra_streams(GDBusMessage *message, guint code, GVariant *results) {
+static void save_stream_list(GVariant *streams) {
+    const char *path = g_getenv("CRD_MONITOR_STREAMS_FILE");
+    if (!path) return;
+    GString *text = g_string_new(NULL);
+    gsize count = g_variant_n_children(streams);
+    for (gsize i = 0; i < count; i++) {
+        guint node; GVariant *props;
+        g_variant_get_child(streams, i, "(u@a{sv})", &node, &props);
+        const char *name = NULL;
+        gint32 x = 0, y = 0, w = 0, h = 0;
+        gboolean has_pos = g_variant_lookup(props, "position", "(ii)", &x, &y);
+        gboolean has_size = g_variant_lookup(props, "size", "(ii)", &w, &h);
+        g_variant_lookup(props, "mapping_id", "&s", &name);
+        g_string_append_printf(text, "%zu\t%s", i + 1, name && *name ? name : "screen");
+        if (has_size) g_string_append_printf(text, "\t%dx%d", w, h);
+        if (has_pos) g_string_append_printf(text, "\t%d,%d", x, y);
+        g_string_append_c(text, '\n');
+        g_variant_unref(props);
+    }
+    g_file_set_contents_full(path, text->str, text->len, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL);
+    g_string_free(text, TRUE);
+}
+
+static GDBusMessage *select_streams(GDBusMessage *message, guint code, GVariant *results) {
     GVariant *streams = g_variant_lookup_value(results, "streams", G_VARIANT_TYPE("a(ua{sv})"));
+    if (!streams) return message;
+    gsize count = g_variant_n_children(streams);
+    save_stream_list(streams);
     const char *number = g_getenv("CRD_MONITOR_NUMBER");
-    guint64 selected = 1;
-    if (number && !g_ascii_string_to_unsigned(number, 10, 1, G_MAXUINT, &selected, NULL))
-        selected = G_MAXUINT64;
-    gsize count = streams ? g_variant_n_children(streams) : 0;
-    if ((count == 1 && selected == 1) || (!number && count == 0)) {
-        g_clear_pointer(&streams, g_variant_unref);
+    guint64 selected = 0;
+    if (number && !g_ascii_string_to_unsigned(number, 10, 1, 64, &selected, NULL)) selected = 0;
+    if (!selected || count <= 1) {
+        g_message("crd-monitor: sharing %zu display(s); pick one in the Chrome Remote Desktop side panel",
+                  (size_t)count);
+        g_variant_unref(streams);
+        return message;
+    }
+    if (selected > count) {
+        /* A monitor was unplugged: keep the host usable instead of failing. */
+        g_warning("crd-monitor: display %s not present (%zu screens); sharing all of them",
+                  number, (size_t)count);
+        g_variant_unref(streams);
         return message;
     }
     GError *error = NULL;
@@ -78,16 +116,8 @@ static GDBusMessage *trim_extra_streams(GDBusMessage *message, guint code, GVari
         g_warning("crd-monitor: failed to copy portal response message: %s",
                   error ? error->message : "unknown");
         g_clear_error(&error);
-        g_clear_pointer(&streams, g_variant_unref);
-        g_object_unref(message);
-        return NULL;
-    }
-    if (selected > count) {
-        g_warning("crd-monitor: requested display %s unavailable (%zu authorized streams)", number, (size_t)count);
-        g_dbus_message_set_body(copy, g_variant_new("(ua{sv})", 2u, NULL));
-        g_clear_pointer(&streams, g_variant_unref);
-        g_object_unref(message);
-        return copy;
+        g_variant_unref(streams);
+        return message;
     }
     GVariant *chosen = g_variant_get_child_value(streams, selected - 1);
     GVariantBuilder arr;
@@ -101,9 +131,41 @@ static GDBusMessage *trim_extra_streams(GDBusMessage *message, guint code, GVari
     g_variant_dict_insert_value(&dict, "streams", g_variant_builder_end(&arr));
     g_dbus_message_set_body(copy, g_variant_new("(u@a{sv})", code, g_variant_dict_end(&dict)));
     g_object_unref(message);
-    g_message("crd-monitor: selected display %" G_GUINT64_FORMAT " of %zu authorized streams",
+    g_message("crd-monitor: sharing only display %" G_GUINT64_FORMAT " of %zu",
               selected, (size_t)count);
     return copy;
+}
+
+/* Returns a new PipeWire socket for the running RemoteDesktop session, or -1. */
+G_GNUC_UNUSED static int open_private_remote(void) {
+    g_mutex_lock(&lock);
+    GDBusConnection *connection = rd_connection ? g_object_ref(rd_connection) : NULL;
+    char *session = g_strdup(rd_session);
+    g_mutex_unlock(&lock);
+    int fd = -1;
+    if (connection && session) {
+        GUnixFDList *fds = NULL;
+        GError *error = NULL;
+        GVariant *reply = g_dbus_connection_call_with_unix_fd_list_sync(connection,
+            "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.ScreenCast", "OpenPipeWireRemote",
+            g_variant_new("(oa{sv})", session, NULL), G_VARIANT_TYPE("(h)"),
+            G_DBUS_CALL_FLAGS_NONE, 5000, NULL, &fds, NULL, &error);
+        if (reply) {
+            gint32 handle = -1;
+            g_variant_get(reply, "(h)", &handle);
+            fd = fds ? g_unix_fd_list_get(fds, handle, &error) : -1;
+            g_variant_unref(reply);
+        }
+        if (fd < 0)
+            g_warning("crd-monitor: could not open a separate PipeWire connection: %s",
+                      error ? error->message : "no fd");
+        g_clear_error(&error);
+        g_clear_object(&fds);
+    }
+    g_clear_object(&connection);
+    g_free(session);
+    return fd;
 }
 
 static GDBusMessage *observe_response(GDBusConnection *connection,
@@ -123,7 +185,7 @@ static GDBusMessage *observe_response(GDBusConnection *connection,
         const char *token = NULL;
         if (g_variant_lookup(results, "restore_token", "&s", &token)) save_token(token);
         else g_message("crd-monitor: session approved; portal returned no persistent token");
-        message = trim_extra_streams(message, code, results);
+        message = select_streams(message, code, results);
     } else g_message("crd-monitor: portal permission was not granted (response %u)", code);
     g_variant_unref(results);
     return message;
@@ -152,6 +214,13 @@ static GVariant *transform(GDBusConnection *connection, const char *destination,
     GVariant *options = g_variant_get_child_value(parameters, start ? 2 : 1);
     if (start) {
         const char *token = NULL;
+        const char *session_path = NULL;
+        g_variant_get_child(parameters, 0, "&o", &session_path);
+        g_mutex_lock(&lock);
+        g_free(rd_session);
+        rd_session = g_strdup(session_path);
+        if (connection) g_set_object(&rd_connection, connection);
+        g_mutex_unlock(&lock);
         const char *unique = connection ? g_dbus_connection_get_unique_name(connection) : ":1.42";
         if (unique && g_variant_lookup(options, "handle_token", "&s", &token)) {
             char *sender = g_strdup(unique + 1);
@@ -184,8 +253,11 @@ static GVariant *transform(GDBusConnection *connection, const char *destination,
         g_variant_dict_remove(&dict, "persist_mode");
         g_variant_dict_remove(&dict, "restore_token");
         g_variant_dict_insert(&dict, "types", "u", 1u);
-        g_variant_dict_insert(&dict, "multiple", "b", g_getenv("CRD_MONITOR_NUMBER") != NULL);
-        g_message("crd-monitor: selecting the existing physical monitor");
+        /* xdg-desktop-portal-kde merges every screen into one "workspace" stream
+         * without position or mapping_id when multiple is false; the pointer then
+         * cannot be mapped. Ask for one stream per physical monitor instead. */
+        g_variant_dict_insert(&dict, "multiple", "b", TRUE);
+        g_message("crd-monitor: requesting one stream per physical monitor");
     }
     GVariant *session = g_variant_get_child_value(parameters, 0);
     GVariant *result = g_variant_ref_sink(g_variant_new("(@o@a{sv})", session, g_variant_dict_end(&dict)));
@@ -296,6 +368,18 @@ int pw_stream_update_params(void *stream,
     return rc;
 }
 
+void *pw_context_connect_fd(void *context, int fd, void *properties, size_t user_data_size) {
+    typedef void *(*Function)(void *, int, void *, size_t);
+    Function real = (Function)dlsym(RTLD_NEXT, "pw_context_connect_fd");
+    int own = open_private_remote();
+    if (own >= 0) {
+        close(fd);
+        fd = own;
+        g_message("crd-monitor: PipeWire stream got its own portal connection");
+    }
+    return real(context, fd, properties, user_data_size);
+}
+
 void *dlopen(const char *filename, int flags) {
     typedef void *(*Function)(const char *, int);
     Function real = (Function)dlsym(RTLD_NEXT, "dlopen");
@@ -379,15 +463,30 @@ int main(void) {
     GVariantBuilder m1; g_variant_builder_init(&m1, G_VARIANT_TYPE_VARDICT);
     g_variant_builder_add(&sb, "(ua{sv})", 117u, &m1);
     GVariantBuilder m2; g_variant_builder_init(&m2, G_VARIANT_TYPE_VARDICT);
+    g_variant_builder_add(&m2, "{sv}", "mapping_id", g_variant_new_string("HDMI-A-2"));
+    g_variant_builder_add(&m2, "{sv}", "size", g_variant_new("(ii)", 1920, 1080));
+    g_variant_builder_add(&m2, "{sv}", "position", g_variant_new("(ii)", 1920, 0));
     g_variant_builder_add(&sb, "(ua{sv})", 119u, &m2);
+    g_assert_cmpstr(rd_session, ==, "/session/test");
     g_variant_builder_add(&b, "{sv}", "streams", g_variant_builder_end(&sb));
     g_dbus_message_set_body(message,g_variant_new("(ua{sv})",0u,&b));
     g_setenv("CRD_MONITOR_NUMBER", "3", TRUE);
+    /* Unplugged display: keep every stream instead of failing the session. */
     GDBusMessage *missing = observe_response(NULL, g_object_ref(message), TRUE, NULL);
     guint failure;
     g_variant_get_child(g_dbus_message_get_body(missing), 0, "u", &failure);
-    g_assert_cmpuint(failure, ==, 2);
+    g_assert_cmpuint(failure, ==, 0);
+    g_assert_true(missing == message);
     g_object_unref(missing);
+    /* Default: every display goes to CRD so the client can pick one. */
+    g_unsetenv("CRD_MONITOR_NUMBER");
+    GDBusMessage *all = observe_response(NULL, g_object_ref(message), TRUE, NULL);
+    g_assert_true(all == message);
+    g_object_unref(all);
+    char *list = NULL;
+    g_assert_true(g_file_get_contents(g_getenv("CRD_MONITOR_STREAMS_FILE"), &list, NULL, NULL));
+    g_assert_nonnull(strstr(list, "2\tHDMI-A-2\t1920x1080\t1920,0\n"));
+    g_free(list);
     g_setenv("CRD_MONITOR_NUMBER", "2", TRUE);
     GVariant *multi = request("SelectSources", sc, p);
     GVariant *opts = g_variant_get_child_value(multi, 1);
@@ -412,7 +511,7 @@ int main(void) {
     GVariant *single = request("SelectSources", sc, p);
     opts = g_variant_get_child_value(single, 1);
     g_assert(g_variant_lookup(opts, "multiple", "b", &multiple));
-    g_assert_false(multiple);
+    g_assert_true(multiple);
     g_variant_unref(opts);
     g_variant_unref(single);
     g_variant_unref(trimmed); g_variant_unref(resp_results);
