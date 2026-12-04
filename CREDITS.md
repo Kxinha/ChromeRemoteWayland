@@ -24,11 +24,13 @@ during daily use on Arch Linux + KDE Plasma 6 Wayland with CRD 159+:
 1. **Multi-Monitor PipeWire Deadlock Fix (`portal-monitor.c`)**
    - Upstream Chromium's `PortalCaptureStreamManager` calls `OpenPipeWireRemote`
      once and passes the same PipeWire socket FD into every stream when a user has
-     multiple displays, deadlocking the `ChromotingNetwork` thread (stopping
+     multiple displays (WebRTC only `dup`s it), so several PipeWire clients share
+     one connection and the `ChromotingNetwork` thread deadlocks (stopping
      heartbeats and EIS initialization so the host goes offline).
-   - `portal-monitor.c` now sets `multiple=false` on fresh portal requests and
-     trims multi-stream `RemoteDesktop.Start` responses down to the primary
-     physical monitor stream.
+   - `portal-monitor.c` wraps `pw_context_connect_fd` and gives every stream its
+     own `OpenPipeWireRemote` socket, so all physical monitors can be shared and
+     picked in the Chrome Remote Desktop client. An optional setting shares only
+     one of them.
 2. **Physical Monitor Resize Guard (`portal-monitor.c`)**
    - When a remote client connects with "Resize to fit" enabled (e.g. a `1920x945`
      browser window), Chromium's `PortalDesktopResizer` renegotiates PipeWire to

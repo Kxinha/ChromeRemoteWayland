@@ -30,6 +30,10 @@ CRD_CONFIG_DIR = HOME / '.config/chrome-remote-desktop'
 SETTINGS_FILE = STATE / 'settings.json'
 LEGACY_SETTINGS_FILE = DEST / 'settings.json'
 TOKEN_FILE = STATE / 'portal-token'
+# 2.3.0 kept a second token for numbered mode; one permission now covers both modes.
+LEGACY_MULTI_TOKEN_FILE = STATE / 'portal-token-multiple'
+STREAMS_FILE = STATE / 'portal-streams'
+MONITOR_FILE = STATE / 'monitor-number'
 WATCHDOG_STATE_FILE = STATE / 'watchdog-state.json'
 PAUSED_FILE = STATE / 'paused-by-user'
 PREVIOUS_SYS_FILE = STATE / 'previous-system-service.json'
@@ -54,7 +58,7 @@ GITLAB_REPO = 'kxinha/ChromeRemoteWayland'
 GITHUB_URL = f'https://github.com/{GITHUB_REPO}'
 GITLAB_URL = f'https://gitlab.com/{GITLAB_REPO}'
 UPSTREAM_URL = 'https://github.com/Nyvrane/crd-wayland-monitor'
-VERSION = '2.3.0'
+VERSION = '2.3.1'
 
 UPDATE_CACHE_TTL_S = 6 * 3600
 
@@ -421,9 +425,10 @@ def unit_state(unit):
 
 
 def parse_screencast_monitor_from_pw_dump(pw_objects):
-    """Extract active PipeWire screencast label for KDE KWin or GNOME Mutter."""
+    """Extract active PipeWire screencast label(s) for KDE KWin or GNOME Mutter."""
+    names = []
     for obj in pw_objects or []:
-        props = obj.get('info', {}).get('props', {})
+        props = obj.get('info', {}).get('props', {}) or {}
         media = str(props.get('media.name', ''))
         node_name = str(props.get('node.name', ''))
         media_class = str(props.get('media.class', ''))
@@ -431,13 +436,15 @@ def parse_screencast_monitor_from_pw_dump(pw_objects):
         if state not in ('running', 'idle'):
             continue
         if media.startswith('kwin-screencast-'):
-            return media.removeprefix('kwin-screencast-')
-        if media.startswith('meta-screen-cast') or (node_name == 'gnome-shell' and 'Video' in media_class):
+            name = media.removeprefix('kwin-screencast-')
+        elif media.startswith('meta-screen-cast') or (node_name == 'gnome-shell' and 'Video' in media_class):
             desc = str(props.get('node.description', '')).strip()
-            if desc and desc.lower() not in ('gnome-shell', 'meta-screen-cast-src'):
-                return desc
-            return 'GNOME Display'
-    return None
+            name = desc if desc and desc.lower() not in ('gnome-shell', 'meta-screen-cast-src') else 'GNOME Display'
+        else:
+            continue
+        if name not in names:
+            names.append(name)
+    return ', '.join(names) or None
 
 
 def active_screencast_monitor():
@@ -446,9 +453,15 @@ def active_screencast_monitor():
         res = subprocess.run(['pw-dump'], env=user_env(), capture_output=True, text=True, timeout=5)
         if res.returncode != 0:
             return None
-        return parse_screencast_monitor_from_pw_dump(json.loads(res.stdout))
+        label = parse_screencast_monitor_from_pw_dump(json.loads(res.stdout))
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
+    # The portal still runs every screen in single-screen mode; name only the one CRD gets.
+    number = monitor_number()
+    chosen = [d['name'] for d in known_displays() if d['number'] == number]
+    if label and chosen and chosen[0] in label.split(', '):
+        return chosen[0]
+    return label
 
 
 def read_watchdog_state():
@@ -907,7 +920,7 @@ def get_status_snapshot():
     paused = PAUSED_FILE.exists()
     monitor = active_screencast_monitor() if host_active == 'active' else None
     clients, last_denied = get_connected_clients() if host_active == 'active' else ([], None)
-    has_token = monitor_token_file(monitor_number()).exists()
+    has_token = TOKEN_FILE.exists()
 
     if not pkg_ok:
         level = 'unregistered'
@@ -1063,24 +1076,50 @@ def run_watchdog_now():
 
 
 def monitor_number():
+    """Shared display number (1-based, portal order) or None for all displays."""
     try:
-        return int((STATE / 'monitor-number').read_text().strip())
-    except FileNotFoundError:
+        value = int(MONITOR_FILE.read_text().strip())
+    except (OSError, ValueError):
         return None
+    return value if 1 <= value <= 64 else None
 
 
-def monitor_token_file(number):
-    return TOKEN_FILE if number is None else STATE / 'portal-token-multiple'
+def known_displays():
+    """Screens the portal offered on the last host start, in portal order."""
+    displays = []
+    try:
+        lines = STREAMS_FILE.read_text().splitlines()
+    except OSError:
+        return displays
+    for line in lines:
+        parts = line.split('\t')
+        if len(parts) < 2 or not parts[0].isdigit():
+            continue
+        displays.append({
+            'number': int(parts[0]),
+            'name': parts[1],
+            'size': parts[2] if len(parts) > 2 else '',
+            'position': parts[3] if len(parts) > 3 else '',
+        })
+    return displays
+
+
+def describe_display(display):
+    label = f"{display['number']}: {display['name']}"
+    if display.get('size'):
+        label += f" ({display['size']})"
+    return label
 
 
 def set_monitor_number(number):
+    """None shares every display (pick one in the Chrome client); N shares only display N."""
     if number is not None and not 1 <= number <= 64:
         raise ValueError('Display number must be between 1 and 64.')
-    path = STATE / 'monitor-number'
     if number is None:
-        path.unlink(missing_ok=True)
+        MONITOR_FILE.unlink(missing_ok=True)
     else:
-        atomic_write(path, str(number))
+        atomic_write(MONITOR_FILE, str(number))
+    LEGACY_MULTI_TOKEN_FILE.unlink(missing_ok=True)
     # try-restart also leaves a deliberately stopped host stopped.
     result = _userctl('try-restart', HOST_UNIT, timeout=45)
     if result.returncode:
@@ -1088,7 +1127,8 @@ def set_monitor_number(number):
 
 
 def reset_portal_permission():
-    monitor_token_file(monitor_number()).unlink(missing_ok=True)
+    TOKEN_FILE.unlink(missing_ok=True)
+    LEGACY_MULTI_TOKEN_FILE.unlink(missing_ok=True)
     if active_host_info():
         restart_host()
 
@@ -1188,7 +1228,8 @@ def remove_registration(clear_portal_token=False):
     clear_settings()
     if clear_portal_token:
         TOKEN_FILE.unlink(missing_ok=True)
-        monitor_token_file(1).unlink(missing_ok=True)
+        LEGACY_MULTI_TOKEN_FILE.unlink(missing_ok=True)
+        STREAMS_FILE.unlink(missing_ok=True)
     return removed
 
 

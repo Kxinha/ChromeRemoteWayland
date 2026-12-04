@@ -144,7 +144,9 @@ def main(argv=None):
     sub.add_parser('setup', help='Open the guided Google account registration wizard.')
 
     displays = sub.add_parser('monitor', help='Show or change the shared display. Changes restart a running host.')
-    displays.add_argument('selection', nargs='?', help='Number in portal order (1–64), or default for single-display mode.')
+    displays.add_argument('selection', nargs='?',
+                          help='all (default: every screen, pick one in the Chrome Remote Desktop side panel) '
+                               'or a screen number from the list to share only that screen.')
 
     p_status = sub.add_parser('status', help='Show current host, client, and watchdog status.')
     p_status.add_argument('--json', action='store_true', help='Output JSON.')
@@ -184,19 +186,25 @@ def main(argv=None):
         return 0
     if cmd == 'monitor':
         if args.selection is not None:
-            if args.selection == 'default':
+            if args.selection in ('all', 'default'):
                 value = None
             elif args.selection.isascii() and args.selection.isdigit() and len(args.selection) <= 2:
                 value = int(args.selection)
             else:
-                parser.error('Use default or a display number from 1 to 64.')
+                parser.error('Use all or a screen number from 1 to 64.')
             try:
                 hm.set_monitor_number(value)
             except ValueError as exc:
                 parser.error(str(exc))
             except RuntimeError as exc:
                 parser.exit(1, str(exc) + '\n')
-        print(f'Display selection: {hm.monitor_number() or "default (single display)"}')
+        number = hm.monitor_number()
+        print('Shared: ' + (f'only screen {number}' if number else 'all screens (pick one in the Chrome Remote Desktop side panel)'))
+        known = hm.known_displays()
+        if known:
+            print('Screens seen on the last host start:')
+            for display in known:
+                print('  ' + hm.describe_display(display))
         return 0
     if cmd == 'status':
         return cmd_status(args)

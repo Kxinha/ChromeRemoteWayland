@@ -168,7 +168,7 @@ def evaluate_health(
     portal_init_ok = False
     waiting_initial_prompt = False
     host_ready = False
-    last_stream_id = None
+    stream_ids = []
     last_heartbeat_ts = None
 
     for ts, msg in log_entries:
@@ -179,13 +179,14 @@ def evaluate_health(
             waiting_initial_prompt = True
         if 'RemoteDesktop.Start succeeded.' in msg:
             portal_started = True
+            stream_ids = []
         if 'Portal remote desktop session initialization succeeded.' in msg:
             portal_init_ok = True
         if 'Host ready to receive connections.' in msg:
             host_ready = True
         m_stream = STREAM_ADDED_RE.search(msg)
         if m_stream:
-            last_stream_id = int(m_stream.group(1))
+            stream_ids.append(int(m_stream.group(1)))
         if HEARTBEAT_RE.search(msg):
             last_heartbeat_ts = ts
 
@@ -195,11 +196,11 @@ def evaluate_health(
     if not portal_init_ok:
         return ('restart', f'portal initialization did not complete after {int(uptime_s)}s')
 
-    if last_stream_id is not None and pipewire_nodes is not None:
-        if last_stream_id not in pipewire_nodes:
-            return ('restart', f'PipeWire stream node {last_stream_id} disappeared')
-        if pipewire_nodes[last_stream_id] == 'error':
-            return ('restart', f'PipeWire stream node {last_stream_id} entered error state')
+    for stream_id in stream_ids if pipewire_nodes is not None else ():
+        if stream_id not in pipewire_nodes:
+            return ('restart', f'PipeWire stream node {stream_id} disappeared')
+        if pipewire_nodes[stream_id] == 'error':
+            return ('restart', f'PipeWire stream node {stream_id} entered error state')
 
     if uptime_s >= NOT_READY_LIMIT_S and not host_ready:
         if check_internet():

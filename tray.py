@@ -1739,15 +1739,27 @@ class TrayApp(QtCore.QObject):
 
     def _on_choose_display(self, *_):
         current = hm.monitor_number()
-        display, accepted = QtWidgets.QInputDialog.getInt(
+        all_label = 'All screens (pick one in the Chrome Remote Desktop side panel)'
+        items = [all_label]
+        numbers = [None]
+        known = hm.known_displays()
+        for display in known:
+            items.append('Only ' + hm.describe_display(display))
+            numbers.append(display['number'])
+        if current and current not in numbers:
+            items.append(f'Only screen {current} (not seen on the last start)')
+            numbers.append(current)
+        hint = '' if known else '\nStart the host once to see the screen names.'
+        choice, accepted = QtWidgets.QInputDialog.getItem(
             self._parent_window(), 'Choose Shared Display',
-            '0 uses your original single-display permission.\n'
-            '1–64 selects a screen in portal order. On first use, approve the desired screens locally.\n'
-            'Applying a change restarts the running host. Reconnect to view the display.',
-            current or 0, 0, 64, 1,
+            'Applying a change restarts the running host. Reconnect afterwards.' + hint,
+            items, numbers.index(current) if current in numbers else 0, False,
         )
-        if accepted and (display or None) != current and self._confirm_if_client_connected('Change shared display'):
-            self._run_bg(lambda: hm.set_monitor_number(display or None), 'Could not change shared display')
+        if not accepted:
+            return
+        display = numbers[items.index(choice)]
+        if display != current and self._confirm_if_client_connected('Change shared display'):
+            self._run_bg(lambda: hm.set_monitor_number(display), 'Could not change shared display')
 
     def _on_reset_portal(self, *_):
         portal = hm.detect_desktop()['portal_name']

@@ -109,13 +109,15 @@ def main():
     environment.pop("CRD_MONITOR_NUMBER", None)
     if number is not None:
         environment["CRD_MONITOR_NUMBER"] = str(number)
+    hm.LEGACY_MULTI_TOKEN_FILE.unlink(missing_ok=True)
     desktop = detect_current_desktop(systemd_values)
     environment.update(
         WAYLAND_DISPLAY=display.name,
         XDG_SESSION_TYPE='wayland',
         XDG_CURRENT_DESKTOP=desktop,
         LD_PRELOAD=str(ROOT / 'portal-monitor.so'),
-        CRD_MONITOR_TOKEN_FILE=str(hm.monitor_token_file(number)),
+        CRD_MONITOR_TOKEN_FILE=str(hm.TOKEN_FILE),
+        CRD_MONITOR_STREAMS_FILE=str(hm.STREAMS_FILE),
     )
     for name in (
         'DISPLAY', 'CHROME_REMOTE_DESKTOP_SESSION', 'PIPEWIRE_REMOTE',

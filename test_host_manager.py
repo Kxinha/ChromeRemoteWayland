@@ -12,19 +12,34 @@ SPEC.loader.exec_module(hm)
 
 
 class HostManagerTests(unittest.TestCase):
-    def test_numbered_display_preserves_single_display_permission(self):
+    def test_display_choice_keeps_one_permission(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(hm, 'STATE', Path(tmp)), \
-             patch.object(hm, 'TOKEN_FILE', Path(tmp) / 'portal-token'), patch.object(hm, '_userctl') as ctl:
+             patch.object(hm, 'TOKEN_FILE', Path(tmp) / 'portal-token'), \
+             patch.object(hm, 'LEGACY_MULTI_TOKEN_FILE', Path(tmp) / 'portal-token-multiple'), \
+             patch.object(hm, 'MONITOR_FILE', Path(tmp) / 'monitor-number'), \
+             patch.object(hm, '_userctl') as ctl:
             ctl.return_value.returncode = 0
             hm.TOKEN_FILE.write_text('existing permission')
+            hm.LEGACY_MULTI_TOKEN_FILE.write_text('stale')
             self.assertIsNone(hm.monitor_number())
             hm.set_monitor_number(2)
             self.assertEqual(hm.monitor_number(), 2)
-            self.assertFalse(hm.monitor_token_file(2).exists())
+            self.assertFalse(hm.LEGACY_MULTI_TOKEN_FILE.exists())
             ctl.assert_called_with('try-restart', hm.HOST_UNIT, timeout=45)
             hm.set_monitor_number(None)
             self.assertIsNone(hm.monitor_number())
-            self.assertEqual(hm.monitor_token_file(None).read_text(), 'existing permission')
+            self.assertEqual(hm.TOKEN_FILE.read_text(), 'existing permission')
+            hm.MONITOR_FILE.write_text('garbage')
+            self.assertIsNone(hm.monitor_number())
+            with self.assertRaises(ValueError):
+                hm.set_monitor_number(65)
+
+    def test_known_displays_reads_portal_order(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(hm, 'STREAMS_FILE', Path(tmp) / 'portal-streams'):
+            self.assertEqual(hm.known_displays(), [])
+            hm.STREAMS_FILE.write_text('1\tDP-4\t1920x1080\t0,585\n2\tHDMI-A-2\n')
+            shown = [hm.describe_display(d) for d in hm.known_displays()]
+            self.assertEqual(shown, ['1: DP-4 (1920x1080)', '2: HDMI-A-2'])
 
     def test_parse_standard_google_headless_command(self):
         cmd = (
@@ -95,6 +110,9 @@ class HostManagerTests(unittest.TestCase):
             {'info': {'state': 'running', 'props': {'media.name': 'kwin-screencast-DP-4'}}},
         ]
         self.assertEqual(hm.parse_screencast_monitor_from_pw_dump(kde_nodes), 'DP-4')
+        kde_nodes.append({'info': {'state': 'running', 'props': {'media.name': 'kwin-screencast-HDMI-A-2'}}})
+        kde_nodes.append({'info': {'state': 'suspended', 'props': {'media.name': 'kwin-screencast-HDMI-A-1'}}})
+        self.assertEqual(hm.parse_screencast_monitor_from_pw_dump(kde_nodes), 'DP-4, HDMI-A-2')
 
         gnome_nodes = [
             {

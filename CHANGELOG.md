@@ -2,6 +2,15 @@
 
 All notable changes to **ChromeRemoteWayland** are documented here.
 
+## [2.3.1] - 2026-12-04
+
+- Fixed 2.3.0 on KDE with two or more monitors. The helper asked the portal for `multiple=false`, and `xdg-desktop-portal-kde` then sends one merged "workspace" stream (for example 3840x1665) without screen position or `mapping_id`. The client saw several screens glued together at the wrong resolution and the mouse did not move.
+- All physical screens are now shared, one 1920x1080 stream each, and you pick the screen in the Chrome Remote Desktop side panel under Displays.
+- Fixed the real cause of the old multi-monitor freeze: Chrome Remote Desktop gave every monitor stream a copy of the same PipeWire socket. Each stream now gets its own portal PipeWire connection.
+- Choose Shared Display now lists the screens by name (for example `2: HDMI-A-2 (1920x1080)`) and offers All screens. `chrome-remote-wayland monitor` lists them too and accepts `all`.
+- One portal permission covers both modes again. The extra `portal-token-multiple` file from 2.3.0 is removed. A missing screen number now falls back to all screens instead of failing.
+- Status, tray and watchdog now handle every shared screen instead of only the first.
+
 ## [2.3.0] - 2026-12-04
 
 - Added numbered display selection in the Qt Control Center and with `chrome-remote-wayland monitor N` for portals that support authorizing multiple physical screens. A running host restarts on selection. Reconnect to view the chosen screen.

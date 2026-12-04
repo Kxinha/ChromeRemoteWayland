@@ -40,7 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/boo
 curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | sh -s -- --no-tray
 
 # Pin a specific release version
-curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | CRD_VERSION=v2.3.0 sh
+curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | CRD_VERSION=v2.3.1 sh
 
 # Uninstall user services (and optionally restore the legacy X11 service)
 curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | sh -s -- --uninstall --restore-previous
@@ -57,30 +57,30 @@ Prebuilt packages for every release are published on both **[GitHub Releases](ht
 ### Arch Linux / CachyOS / EndeavourOS / Manjaro (`.pkg.tar.zst` / pacman)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.0/ChromeRemoteWayland-2.3.0-1-x86_64.pkg.tar.zst
-sudo pacman -U ChromeRemoteWayland-2.3.0-1-x86_64.pkg.tar.zst
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.1/ChromeRemoteWayland-2.3.1-1-x86_64.pkg.tar.zst
+sudo pacman -U ChromeRemoteWayland-2.3.1-1-x86_64.pkg.tar.zst
 ```
 
 ### Debian / Ubuntu / Linux Mint / Pop!_OS (`.deb`)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.0/ChromeRemoteWayland_2.3.0_amd64.deb
-sudo apt install ./ChromeRemoteWayland_2.3.0_amd64.deb
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.1/ChromeRemoteWayland_2.3.1_amd64.deb
+sudo apt install ./ChromeRemoteWayland_2.3.1_amd64.deb
 ```
 
 ### Fedora / RHEL / Rocky / AlmaLinux / openSUSE (`.rpm`)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.0/ChromeRemoteWayland-2.3.0-1.x86_64.rpm
-sudo dnf install ./ChromeRemoteWayland-2.3.0-1.x86_64.rpm
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.1/ChromeRemoteWayland-2.3.1-1.x86_64.rpm
+sudo dnf install ./ChromeRemoteWayland-2.3.1-1.x86_64.rpm
 ```
 
 ### Portable AppImage (Universal Linux x86_64)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.0/ChromeRemoteWayland-2.3.0-x86_64.AppImage
-chmod +x ChromeRemoteWayland-2.3.0-x86_64.AppImage
-./ChromeRemoteWayland-2.3.0-x86_64.AppImage
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.1/ChromeRemoteWayland-2.3.1-x86_64.AppImage
+chmod +x ChromeRemoteWayland-2.3.1-x86_64.AppImage
+./ChromeRemoteWayland-2.3.1-x86_64.AppImage
 ```
 
 After installing a system package (`.pkg.tar.zst` / `.deb` / `.rpm`), run as your normal desktop user (**not** root):
@@ -111,7 +111,8 @@ Stock Google Chrome Remote Desktop on Linux either spawns a separate virtual X11
 
 | Problem | Root Cause | How ChromeRemoteWayland Fixes It |
 |---|---|---|
-| **Host goes offline after ~10 min on dual-monitor setups** | Chromium's `PortalCaptureStreamManager` calls `OpenPipeWireRemote` once and reuses the same PipeWire FD for every monitor, deadlocking `ChromotingNetwork` (stopping heartbeats and EIS input). | `portal-monitor.c` requests one physical display by default. In numbered monitor mode the portal may authorize several displays, and the helper passes only the selected stream to CRD. |
+| **Host goes offline after ~10 min on dual-monitor setups** | Chromium's `PortalCaptureStreamManager` calls `OpenPipeWireRemote` once and hands a copy of the same PipeWire socket to every monitor stream, so several PipeWire clients share one connection and `ChromotingNetwork` deadlocks (heartbeats and EIS input stop). | `portal-monitor.c` gives every monitor stream its own `OpenPipeWireRemote` connection, so all physical screens reach Chrome Remote Desktop and you pick one in the client's side panel. |
+| **Merged desktop, wrong resolution and dead mouse on KDE with 2+ monitors** | With `multiple=false`, `xdg-desktop-portal-kde` returns one "workspace" stream of all screens glued together, without `position` or `mapping_id`, so CRD cannot map the pointer. | `portal-monitor.c` always requests one stream per physical monitor (each 1920x1080 at its real position). |
 | **Grey screen ("Taking longer than expected...") after connecting from a browser window** | Clients with *"Resize to fit"* ask PipeWire for a fixed resolution (e.g. `1920x945`). KWin and Mutter reject non-native resolutions on physical displays with `no more input formats` and poison the cached resolution for all future connections. | `portal-monitor.c` intercepts `dlopen("libpipewire-0.3.so.0")` and wraps `pw_stream_connect` / `pw_stream_update_params` to relax fixed `SPA_FORMAT_VIDEO_size` rectangles back to open ranges (`1x1..MAX`). |
 | **GNOME combined-session portal rejection** | `xdg-desktop-portal-gnome` strictly enforces that `persist_mode` / `restore_token` only appear on `RemoteDesktop.SelectDevices`, never on `ScreenCast.SelectSources`. | `portal-monitor.c` manages persistence exclusively on `SelectDevices`, strips stray persistence keys from `SelectSources`, and `launch.py` dynamically preserves `XDG_CURRENT_DESKTOP`. |
 | **Silent zombie host when PipeWire/Portal/EIS or heartbeats break** | `systemd` sees the process still alive and never restarts it. | `crd-wayland-watchdog.timer` runs a lightweight (~40 ms, 0 MiB resident) check every 60s and auto-recovers on fatal logs, vanished/errored PipeWire nodes, hung portal init, or stale heartbeats (>15 min). |
@@ -209,7 +210,7 @@ sh packaging/build-all.sh
 ## Notes & Limitations
 
 - **Active graphical session required:** This helper shares your logged-in KDE Plasma or GNOME Wayland desktop. For unattended access after reboot, configure autologin in your display manager settings (`plasmalogin`, `sddm`, or `gdm`) — keeping physical security in mind.
-- **Switch displays:** In the Qt Control Center, open **Account & Tools → Choose Shared Display…**. From the CLI, run `chrome-remote-wayland monitor 1` with someone at the host to approve all desired screens when the portal prompts. Then use `chrome-remote-wayland monitor 2` to restart the running host and reconnect to the second authorized screen. Numbers follow portal stream order and can change after reconnecting hardware. A missing number rejects capture. Backends offering only one source can only share that source. Each session shows one display. Use `chrome-remote-wayland monitor` to check the selection and `chrome-remote-wayland monitor default` to return to your original permission.
+- **Switch displays:** By default every physical screen is shared. In the Chrome Remote Desktop client open the side panel (the arrow on the right edge) and pick a screen under **Displays**. To share only one screen, use **Account & Tools → Choose Shared Display…** in the Qt Control Center, or `chrome-remote-wayland monitor` (lists the screens) and `chrome-remote-wayland monitor 2`. `chrome-remote-wayland monitor all` returns to sharing every screen. A change restarts the running host, so reconnect afterwards. If the chosen screen is unplugged, all screens are shared instead.
 - **Physical monitor required:** Avoid powering off all connected physical monitors if you need remote access, as Wayland has no active physical output to capture when every display is disconnected.
 - **Keep private files private:** Never share or commit `~/.config/chrome-remote-desktop/`, `~/.local/state/crd-wayland-monitor/settings.json`, or either private `portal-token*` file in that state directory.
 - **CRD updates:** Because `portal-monitor.so` intercepts Google's GLib D-Bus and PipeWire calls, check logs after upgrading the `chrome-remote-desktop` package.
