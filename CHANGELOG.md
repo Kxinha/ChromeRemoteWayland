@@ -2,6 +2,10 @@
 
 All notable changes to **ChromeRemoteWayland** are documented here.
 
+## [2.3.2] - 2026-12-08
+
+- Fixed the host stuck on "Recovering" after login. When some program wakes `xdg-desktop-portal` before Plasma exports `XDG_CURRENT_DESKTOP`, the portal starts with only the GTK fallback and has no RemoteDesktop or ScreenCast interface, so every host start failed with `No such interface "org.freedesktop.portal.RemoteDesktop"`. The launcher now checks for that interface and restarts `xdg-desktop-portal` once when it is missing.
+
 ## [2.3.1] - 2026-12-04
 
 - Fixed 2.3.0 on KDE with two or more monitors. The helper asked the portal for `multiple=false`, and `xdg-desktop-portal-kde` then sends one merged "workspace" stream (for example 3840x1665) without screen position or `mapping_id`. The client saw several screens glued together at the wrong resolution and the mouse did not move.
