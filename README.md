@@ -40,7 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/boo
 curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | sh -s -- --no-tray
 
 # Pin a specific release version
-curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | CRD_VERSION=v2.3.1 sh
+curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | CRD_VERSION=v2.3.2 sh
 
 # Uninstall user services (and optionally restore the legacy X11 service)
 curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | sh -s -- --uninstall --restore-previous
@@ -57,30 +57,30 @@ Prebuilt packages for every release are published on both **[GitHub Releases](ht
 ### Arch Linux / CachyOS / EndeavourOS / Manjaro (`.pkg.tar.zst` / pacman)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.1/ChromeRemoteWayland-2.3.1-1-x86_64.pkg.tar.zst
-sudo pacman -U ChromeRemoteWayland-2.3.1-1-x86_64.pkg.tar.zst
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.2/ChromeRemoteWayland-2.3.2-1-x86_64.pkg.tar.zst
+sudo pacman -U ChromeRemoteWayland-2.3.2-1-x86_64.pkg.tar.zst
 ```
 
 ### Debian / Ubuntu / Linux Mint / Pop!_OS (`.deb`)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.1/ChromeRemoteWayland_2.3.1_amd64.deb
-sudo apt install ./ChromeRemoteWayland_2.3.1_amd64.deb
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.2/ChromeRemoteWayland_2.3.2_amd64.deb
+sudo apt install ./ChromeRemoteWayland_2.3.2_amd64.deb
 ```
 
 ### Fedora / RHEL / Rocky / AlmaLinux / openSUSE (`.rpm`)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.1/ChromeRemoteWayland-2.3.1-1.x86_64.rpm
-sudo dnf install ./ChromeRemoteWayland-2.3.1-1.x86_64.rpm
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.2/ChromeRemoteWayland-2.3.2-1.x86_64.rpm
+sudo dnf install ./ChromeRemoteWayland-2.3.2-1.x86_64.rpm
 ```
 
 ### Portable AppImage (Universal Linux x86_64)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.1/ChromeRemoteWayland-2.3.1-x86_64.AppImage
-chmod +x ChromeRemoteWayland-2.3.1-x86_64.AppImage
-./ChromeRemoteWayland-2.3.1-x86_64.AppImage
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.2/ChromeRemoteWayland-2.3.2-x86_64.AppImage
+chmod +x ChromeRemoteWayland-2.3.2-x86_64.AppImage
+./ChromeRemoteWayland-2.3.2-x86_64.AppImage
 ```
 
 After installing a system package (`.pkg.tar.zst` / `.deb` / `.rpm`), run as your normal desktop user (**not** root):

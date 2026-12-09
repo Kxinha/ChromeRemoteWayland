@@ -58,7 +58,7 @@ GITLAB_REPO = 'kxinha/ChromeRemoteWayland'
 GITHUB_URL = f'https://github.com/{GITHUB_REPO}'
 GITLAB_URL = f'https://gitlab.com/{GITLAB_REPO}'
 UPSTREAM_URL = 'https://github.com/Nyvrane/crd-wayland-monitor'
-VERSION = '2.3.1'
+VERSION = '2.3.2'
 
 UPDATE_CACHE_TTL_S = 6 * 3600
 

@@ -57,6 +57,41 @@ def detect_current_desktop(systemd_env):
     return 'KDE'
 
 
+def portal_has_remote_desktop(environment):
+    result = subprocess.run(
+        ['busctl', '--user', 'get-property', 'org.freedesktop.portal.Desktop',
+         '/org/freedesktop/portal/desktop', 'org.freedesktop.portal.RemoteDesktop', 'version'],
+        env=environment, capture_output=True, text=True, timeout=30,
+    )
+    return result.returncode == 0
+
+
+def ensure_portal_backend(environment):
+    """Restart xdg-desktop-portal when it came up without the desktop backend.
+
+    If something activates the portal frontend at login before the session
+    exports XDG_CURRENT_DESKTOP, it falls back to the gtk portal and never
+    exposes RemoteDesktop/ScreenCast, so the host can only fail. Nobody can be
+    using screen sharing in that state, so a restart is harmless.
+    """
+    try:
+        if portal_has_remote_desktop(environment):
+            return
+        print('xdg-desktop-portal has no RemoteDesktop interface, restarting it', flush=True)
+        subprocess.run(
+            ['systemctl', '--user', 'restart', 'xdg-desktop-portal.service'],
+            env=environment, capture_output=True, timeout=60,
+        )
+        for _ in range(15):
+            if portal_has_remote_desktop(environment):
+                print('xdg-desktop-portal now exposes RemoteDesktop', flush=True)
+                return
+            time.sleep(1)
+        print('xdg-desktop-portal still has no RemoteDesktop interface', flush=True)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f'Could not check xdg-desktop-portal: {error}', flush=True)
+
+
 def main():
     settings_path = find_settings_path()
     if not settings_path:
@@ -101,6 +136,8 @@ def main():
         if available(pipewire):
             break
         time.sleep(1)
+
+    ensure_portal_backend(environment)
 
     STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
     PAUSED_FILE.unlink(missing_ok=True)
