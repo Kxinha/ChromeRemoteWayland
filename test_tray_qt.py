@@ -141,11 +141,11 @@ class TrayQtUiTests(unittest.TestCase):
         self.assertFalse(dlg.remote_warn_lbl.isHidden())
         self.assertFalse(dlg.install_btn.isHidden())
 
-        # System package mode hides direct install button and shows pacman command
+        # System package mode installs too, through the package manager
         sys_info = dict(user_info, install_mode='system-pacman', package_asset='ChromeRemoteWayland-9.9.9-1-x86_64.pkg.tar.zst')
         dlg._render_info(sys_info)
-        self.assertTrue(dlg.install_btn.isHidden())
-        self.assertIn('pacman -U', dlg.detail_lbl.text())
+        self.assertFalse(dlg.install_btn.isHidden())
+        self.assertIn('package manager', dlg.detail_lbl.text())
 
     def test_log_viewer_remove_reg_and_about_dialogs(self):
         with patch.object(hm, 'fetch_logs', return_value='line1\nline2'):

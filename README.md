@@ -40,7 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/boo
 curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | sh -s -- --no-tray
 
 # Pin a specific release version
-curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | CRD_VERSION=v2.3.2 sh
+curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | CRD_VERSION=v2.3.3 sh
 
 # Uninstall user services (and optionally restore the legacy X11 service)
 curl -fsSL https://raw.githubusercontent.com/Kxinha/ChromeRemoteWayland/main/bootstrap.sh | sh -s -- --uninstall --restore-previous
@@ -57,30 +57,30 @@ Prebuilt packages for every release are published on both **[GitHub Releases](ht
 ### Arch Linux / CachyOS / EndeavourOS / Manjaro (`.pkg.tar.zst` / pacman)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.2/ChromeRemoteWayland-2.3.2-1-x86_64.pkg.tar.zst
-sudo pacman -U ChromeRemoteWayland-2.3.2-1-x86_64.pkg.tar.zst
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.3/ChromeRemoteWayland-2.3.3-1-x86_64.pkg.tar.zst
+sudo pacman -U ChromeRemoteWayland-2.3.3-1-x86_64.pkg.tar.zst
 ```
 
 ### Debian / Ubuntu / Linux Mint / Pop!_OS (`.deb`)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.2/ChromeRemoteWayland_2.3.2_amd64.deb
-sudo apt install ./ChromeRemoteWayland_2.3.2_amd64.deb
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.3/ChromeRemoteWayland_2.3.3_amd64.deb
+sudo apt install ./ChromeRemoteWayland_2.3.3_amd64.deb
 ```
 
 ### Fedora / RHEL / Rocky / AlmaLinux / openSUSE (`.rpm`)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.2/ChromeRemoteWayland-2.3.2-1.x86_64.rpm
-sudo dnf install ./ChromeRemoteWayland-2.3.2-1.x86_64.rpm
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.3/ChromeRemoteWayland-2.3.3-1.x86_64.rpm
+sudo dnf install ./ChromeRemoteWayland-2.3.3-1.x86_64.rpm
 ```
 
 ### Portable AppImage (Universal Linux x86_64)
 
 ```sh
-curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.2/ChromeRemoteWayland-2.3.2-x86_64.AppImage
-chmod +x ChromeRemoteWayland-2.3.2-x86_64.AppImage
-./ChromeRemoteWayland-2.3.2-x86_64.AppImage
+curl -fsSLO https://github.com/Kxinha/ChromeRemoteWayland/releases/download/v2.3.3/ChromeRemoteWayland-2.3.3-x86_64.AppImage
+chmod +x ChromeRemoteWayland-2.3.3-x86_64.AppImage
+./ChromeRemoteWayland-2.3.3-x86_64.AppImage
 ```
 
 After installing a system package (`.pkg.tar.zst` / `.deb` / `.rpm`), run as your normal desktop user (**not** root):
@@ -134,7 +134,7 @@ Stock Google Chrome Remote Desktop on Linux either spawns a separate virtual X11
   - **Explicit Exit Controls**: Choose clearly between **Quit Tray Icon (Keep Running in Background)** or **Stop All Services & Quit** (stops the remote host, stops the watchdog, restores audio, and exits the tray — leaving 0 background processes, with confirmation if a remote client is connected).
   - **Built-In Software Updates**:
     - Automatically checks GitHub/GitLab for new releases (toggleable) and adds a **Check for Updates...** dialog.
-    - For user/`curl`/AppImage installations: downloads, verifies **SHA-256**, and installs updates in-place — **defaulting to keeping the active remote host running when a client is connected** so you never drop your remote session!
+    - **Install Update** downloads, verifies **SHA-256**, and installs: packages through pacman, apt, dnf or zypper (password asked once), user/`curl`/AppImage copies in-place — **defaulting to keeping the active remote host running when a client is connected** so you never drop your remote session!
     - For system packages (`.pkg.tar.zst` / `.deb` / `.rpm`): shows the exact upgrade command and direct release download link.
   - **Guided Google Account & Machine Wizard**:
     - Register a new machine or switch to a different Google account directly from the GUI.

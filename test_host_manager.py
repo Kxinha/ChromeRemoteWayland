@@ -149,6 +149,59 @@ class HostManagerTests(unittest.TestCase):
         self.assertTrue(hm.build_package_download_info('v2.0.0', 'github', 'appimage')['asset'].endswith('.AppImage'))
         self.assertTrue(hm.build_package_download_info('v2.0.0', 'github', 'user')['asset'].endswith('.tar.gz'))
 
+    def _fake_download(self, files):
+        def fake(url, dest, timeout=60):
+            Path(dest).write_bytes(files[url.rsplit('/', 1)[1]])
+        return fake
+
+    def test_system_package_update_installs_with_pkexec(self):
+        for mode, asset, cmd in (
+            ('system-pacman', 'ChromeRemoteWayland-9.9.9-1-x86_64.pkg.tar.zst', ['pacman', '-U', '--noconfirm']),
+            ('system-deb', 'ChromeRemoteWayland_9.9.9_amd64.deb', ['apt-get', 'install', '-y']),
+        ):
+            files = {asset: b'pkg', 'SHA256SUMS.txt': f'{hashlib.sha256(b"pkg").hexdigest()}  {asset}\n'.encode()}
+            run = unittest.mock.Mock(return_value=unittest.mock.Mock(returncode=0, stdout=''))
+            with patch.object(hm, '_download_file', self._fake_download(files)), \
+                 patch.object(hm, 'detect_install_mode', return_value=mode), \
+                 patch.object(hm.shutil, 'which', return_value='/usr/bin/x'), \
+                 patch.object(hm, '_userctl') as ctl, patch.object(hm.subprocess, 'run', run):
+                res = hm.apply_user_update('v9.9.9', restart_host=False)
+                self.assertEqual(res['updated_to'], '9.9.9')
+                argv = run.call_args[0][0]
+                self.assertEqual(argv[:4], ['pkexec', *cmd])
+                self.assertTrue(argv[-1].endswith('/' + asset))
+                self.assertNotIn(hm.HOST_UNIT, str(ctl.call_args_list))
+
+                # cancelled password dialog, then a package manager error
+                run.return_value.returncode = 126
+                with self.assertRaisesRegex(RuntimeError, 'password'):
+                    hm.apply_user_update('v9.9.9')
+                run.return_value.returncode, run.return_value.stdout = 1, 'conflict'
+                with self.assertRaisesRegex(RuntimeError, 'conflict'):
+                    hm.apply_user_update('v9.9.9')
+
+                # wrong checksum: the package manager is never called
+                files[asset] = b'other'
+                run.reset_mock()
+                with self.assertRaisesRegex(RuntimeError, 'mismatch'):
+                    hm.apply_user_update('v9.9.9')
+                run.assert_not_called()
+
+    def test_appimage_file_is_replaced(self):
+        asset = 'ChromeRemoteWayland-9.9.9-x86_64.AppImage'
+        files = {asset: b'new', 'SHA256SUMS.txt': f'{hashlib.sha256(b"new").hexdigest()}  {asset}\n'.encode()}
+        with tempfile.TemporaryDirectory() as tmp:
+            img = Path(tmp) / 'crd.AppImage'
+            img.write_bytes(b'old')
+            with patch.dict(hm.os.environ, {'APPIMAGE': str(img), 'APPDIR': str(Path(tmp) / 'mnt')}):
+                self.assertIsNone(hm.running_appimage())   # some other app's AppImage
+                with patch.object(hm, 'MODULE_DIR', Path(tmp) / 'mnt/usr/lib'):
+                    self.assertEqual(hm.running_appimage(), str(img.resolve()))
+            with patch.object(hm, '_download_file', self._fake_download(files)):
+                hm.replace_appimage('v9.9.9', 'github', str(img))
+            self.assertEqual(img.read_bytes(), b'new')
+            self.assertTrue(img.stat().st_mode & 0o111)
+
     def test_check_for_updates_caches_result(self):
         with tempfile.TemporaryDirectory(prefix='crd-upd-test-') as tmp:
             state_dir = Path(tmp) / 'state'

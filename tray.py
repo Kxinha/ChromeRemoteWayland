@@ -649,24 +649,17 @@ class UpdateDialog(QtWidgets.QDialog):
         self.header_lbl.setText(f'<b>Update available: v{esc(cur)} → v{esc(latest)}</b>')
         if mode.startswith('system'):
             asset = info.get('package_asset', '')
-            pkg_cmd = {
-                'system-pacman': f'sudo pacman -U {asset}',
-                'system-deb': f'sudo apt install ./{asset}',
-                'system-rpm': f'sudo dnf install ./{asset}',
-            }.get(mode, 'Upgrade using your system package manager')
             self.detail_lbl.setText(
-                f'Installed as a system package (<code>{esc(mode)}</code>).<br><br>'
-                f'Download <b>{esc(asset)}</b> from the release page and run:<br>'
-                f'<code>{esc(pkg_cmd)}</code>'
+                f'Downloads <b>{esc(asset)}</b> from <b>{esc(src.title())}</b>, verifies its '
+                'SHA-256 checksum and installs it with your package manager. '
+                'Your password is asked once.'
             )
-            self.install_btn.hide()
-            self.restart_host_chk.hide()
-            self.remote_warn_lbl.hide()
+            self._configure_user_update_controls()
         elif mode == 'appimage':
             asset = info.get('package_asset', '')
             self.detail_lbl.setText(
-                f'Running from a portable AppImage.<br>'
-                f'You can update the local helper &amp; tray in-place now, or download <b>{esc(asset)}</b>.'
+                f'Downloads <b>{esc(asset)}</b>, verifies its SHA-256 checksum and '
+                'replaces this AppImage, the local helper and the tray.'
             )
             self._configure_user_update_controls()
         else:
