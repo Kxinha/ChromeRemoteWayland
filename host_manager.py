@@ -58,7 +58,7 @@ GITLAB_REPO = 'kxinha/ChromeRemoteWayland'
 GITHUB_URL = f'https://github.com/{GITHUB_REPO}'
 GITLAB_URL = f'https://gitlab.com/{GITLAB_REPO}'
 UPSTREAM_URL = 'https://github.com/Nyvrane/crd-wayland-monitor'
-VERSION = '2.3.2'
+VERSION = '2.3.3'
 
 UPDATE_CACHE_TTL_S = 6 * 3600
 
@@ -761,18 +761,95 @@ def _safe_extract_tar(tar_path, dest_dir):
         tf.extractall(base)
 
 
+def package_install_command(mode, path):
+    """The package manager call that installs a downloaded package file."""
+    path = str(path)
+    if mode == 'system-pacman':
+        return ['pacman', '-U', '--noconfirm', path]
+    if mode == 'system-deb':
+        return ['apt-get', 'install', '-y', path]
+    if mode == 'system-rpm':
+        if shutil.which('dnf'):
+            return ['dnf', 'install', '-y', path]
+        if shutil.which('zypper'):
+            return ['zypper', '--non-interactive', 'install', '--allow-unsigned-rpm', path]
+        return ['yum', 'install', '-y', path]
+    raise RuntimeError('This copy has no package to update. Download the new one from the release page.')
+
+
+def _download_verified(tag, source, mode, tmp_path):
+    """Download the asset for `mode` and check it against the release's checksums."""
+    pkg = build_package_download_info(tag, source=source, install_mode=mode)
+    path = Path(tmp_path) / pkg['asset']
+    sums = Path(tmp_path) / 'checksums.txt'
+    _download_file(pkg['checksum_url'], sums)
+    _download_file(pkg['download_url'], path, timeout=120)
+    verify_sha256_file(path, sums.read_text())
+    return path
+
+
+def apply_package_update(tag, source='github', restart_host=False, mode=None):
+    """Download, verify SHA-256 and install the distro package of a release.
+
+    The package manager runs as root through pkexec (one password dialog).
+    """
+    mode = mode or detect_install_mode()
+    if not shutil.which('pkexec'):
+        raise RuntimeError('pkexec (polkit) is not installed, so the update cannot ask for the password.')
+    with tempfile.TemporaryDirectory(prefix='crd-wayland-update-') as tmp:
+        os.chmod(tmp, 0o755)   # apt reads the package as its own user
+        path = _download_verified(tag, source, mode, tmp)
+        os.chmod(path, 0o644)
+        res = subprocess.run(['pkexec', *package_install_command(mode, path)], env=user_env(),
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, errors='replace')
+    if res.returncode in (126, 127):
+        raise RuntimeError('The password was not given, nothing was changed.')
+    if res.returncode != 0:
+        detail = '\n'.join((res.stdout or '').strip().splitlines()[-6:])
+        raise RuntimeError(f'The package manager gave an error:\n{detail}')
+
+    _userctl('daemon-reload')
+    if restart_host:
+        _userctl('try-restart', HOST_UNIT, timeout=45)
+    # last: an open Control Center may live in the tray's unit
+    _userctl('--no-block', 'try-restart', TRAY_UNIT)
+    return {'updated_to': str(tag).lstrip('vV'), 'restarted_host': restart_host}
+
+
+def running_appimage():
+    """Path of the .AppImage this process runs from, or None. $APPIMAGE alone is
+    not proof: another AppImage that launched this one leaves it behind."""
+    path, mount = os.environ.get('APPIMAGE', ''), os.environ.get('APPDIR', '')
+    if path and mount and os.path.isfile(path):
+        if str(MODULE_DIR.resolve()).startswith(os.path.realpath(mount) + os.sep):
+            return os.path.realpath(path)
+    return None
+
+
+def replace_appimage(tag, source, target):
+    """Put the new AppImage in the place of the one that is running."""
+    with tempfile.TemporaryDirectory(prefix='crd-wayland-update-') as tmp:
+        path = _download_verified(tag, source, 'appimage', tmp)
+        new = f'{target}.new'
+        try:
+            shutil.copyfile(path, new)
+            os.chmod(new, 0o755)
+            os.replace(new, target)
+        except OSError as exc:
+            Path(new).unlink(missing_ok=True)
+            raise RuntimeError(f'Could not replace {target}: {exc}') from exc
+
+
 def apply_user_update(tag, source='github', restart_host=False):
-    """Download, verify SHA-256, and apply an in-place update for user installations.
+    """Download, verify SHA-256, and install a release over this copy, whatever its kind.
 
     When restart_host=False (recommended while connected remotely), updates files
     and restarts only the tray service so an active remote session is NOT dropped.
     """
     mode = detect_install_mode()
     if mode.startswith('system'):
-        raise RuntimeError(
-            f'ChromeRemoteWayland is managed by your system package manager ({mode}). '
-            'Download the new package from the release page and upgrade via pacman/apt/dnf.'
-        )
+        return apply_package_update(tag, source=source, restart_host=restart_host, mode=mode)
 
     ver = str(tag).lstrip('vV')
     if not re.match(r'^\d+\.\d+\.\d+', ver):
@@ -805,6 +882,10 @@ def apply_user_update(tag, source='github', restart_host=False):
         if res.returncode != 0:
             detail = (res.stderr or res.stdout or '').strip()
             raise RuntimeError(f'Update installation failed:\n{detail}')
+
+    target = running_appimage()
+    if target:
+        replace_appimage(tag, source, target)
 
     return {'updated_to': ver, 'restarted_host': restart_host}
 

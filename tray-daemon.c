@@ -27,7 +27,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define APP_VERSION "2.3.2"
+#define APP_VERSION "2.3.3"
 #define HOST_UNIT "app-local.crd.WaylandMonitor.service"
 #define WATCHDOG_UNIT "crd-wayland-watchdog.service"
 #define WATCHDOG_TIMER "crd-wayland-watchdog.timer"

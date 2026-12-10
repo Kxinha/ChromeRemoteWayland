@@ -2,6 +2,11 @@
 
 All notable changes to **ChromeRemoteWayland** are documented here.
 
+## [2.3.3] - 2026-12-10
+
+- **Install Update** now works for copies installed from a package too. It downloads the pacman, deb or rpm package, checks its SHA-256 and installs it with your package manager, asking for the password once. Before, it only showed a command to type. `chrome-remote-wayland update` does the same.
+- The AppImage now replaces its own file as well.
+
 ## [2.3.2] - 2026-12-08
 
 - Fixed the host stuck on "Recovering" after login. When some program wakes `xdg-desktop-portal` before Plasma exports `XDG_CURRENT_DESKTOP`, the portal starts with only the GTK fallback and has no RemoteDesktop or ScreenCast interface, so every host start failed with `No such interface "org.freedesktop.portal.RemoteDesktop"`. The launcher now checks for that interface and restarts `xdg-desktop-portal` once when it is missing.
